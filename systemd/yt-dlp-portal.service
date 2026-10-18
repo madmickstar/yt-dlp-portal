@@ -1,0 +1,72 @@
+# yt-dlp-portal.service -- the Portal web app (browser frontend for yt-dlp).
+#
+# Copy to /etc/systemd/system/yt-dlp-portal.service, then:
+#   sudo systemctl daemon-reload
+#   sudo systemctl start yt-dlp-portal.service
+#   sudo systemctl enable yt-dlp-portal.service
+#
+# See docs/install-linux.md for the clone/venv/binaries/.env/account setup
+# this unit assumes already exists.
+
+[Unit]
+Description=yt-dlp Portal - browser frontend for yt-dlp
+Documentation=https://github.com/madmickstar/yt-dlp-portal
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+
+User=yt-dlp-portal
+Group=yt-dlp-portal
+
+WorkingDirectory=/opt/yt-dlp-portal
+
+# Pin the project root: this is where .env, bin/, downloads/ and logs/ are found.
+#
+# The app can infer the root when it is installed editable (<root>/src/...), but
+# this unit installs the package into .venv, so the package lives in
+# .venv/lib/pythonX.Y/site-packages/yt_dlp_portal and none of the inferred
+# candidates look like the project - inference then falls back to the current
+# directory, i.e. whatever the service happened to be started in.
+# WorkingDirectory below usually saves it; this line makes it not depend on that.
+#
+# It must be a real environment variable: putting it in .env has no effect,
+# because the app needs the root before it can find .env.
+Environment=YT_DLP_PORTAL_ROOT=/opt/yt-dlp-portal
+
+# yt-dlp and Node.js both want a writable cache dir; the service account has no
+# home of its own, so keep their caches inside the project (already writable via
+# ReadWritePaths below) rather than under a read-only $HOME.
+Environment=XDG_CACHE_HOME=/opt/yt-dlp-portal/.cache
+
+ExecStart=/opt/yt-dlp-portal/.venv/bin/yt-dlp-portal
+
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+
+StandardOutput=journal
+StandardError=journal
+
+# HOST/PORT are read once at startup from .env; the app binds 127.0.0.1 unless
+# HOST says otherwise, so this unit is local-only until you edit .env and restart.
+
+# --- Hardening -------------------------------------------------------------
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/opt/yt-dlp-portal
+
+# Deliberately NOT set: PrivateDevices=true. Hardware encoding needs the GPU
+# nodes (/dev/dri/renderD128 for VAAPI/Quick Sync, /dev/nvidia* for NVENC), and
+# hiding them turns every encoder into "no device" while still listing them as
+# available in ffmpeg -encoders.
+#
+# Safe to add if you want a tighter box (test first):
+#   MemoryMax=2G
+#   LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

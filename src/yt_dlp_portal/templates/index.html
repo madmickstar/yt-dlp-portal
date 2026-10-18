@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>yt-dlp Portal</title>
+  <!-- The tab icon is the sidebar triangle, so the app looks like itself in a tab bar.
+       Versioned like the stylesheet: an upgraded build must not keep the old icon. -->
+  <link rel="icon" type="image/svg+xml" href="/static/img/favicon.svg?v={{ app_version }}"/>
+  <link rel="alternate icon" type="image/x-icon" href="/static/img/favicon.ico?v={{ app_version }}"/>
+  <link rel="shortcut icon" type="image/x-icon" href="/static/img/favicon.ico?v={{ app_version }}"/>
+  <link rel="stylesheet" href="/static/css/style.css?v={{ app_version }}"/>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+</head>
+<body>
+
+<!-- ── Sidebar ─────────────────────────────────────────────── -->
+<aside class="sidebar">
+  <div class="sidebar-header">
+    <svg class="logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <polygon points="5 3 19 12 5 21 5 3"/>
+    </svg>
+    <div class="sidebar-title-group">
+      <span class="app-title">yt-dlp Portal</span>
+    </div>
+  </div>
+
+  <nav class="sidebar-nav">
+    <a href="#" class="nav-item active" data-page="download">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+        <polyline points="7 10 12 15 17 10"/>
+        <line x1="12" y1="15" x2="12" y2="3"/>
+      </svg>
+      <span>Download</span>
+    </a>
+    <a href="#" class="nav-item" data-page="videos">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <polygon points="23 7 16 12 23 17 23 7"/>
+        <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
+      </svg>
+      <span>Videos</span>
+    </a>
+    <a href="#" class="nav-item" data-page="audio">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M9 18V5l12-2v13"/>
+        <circle cx="6" cy="18" r="3"/>
+        <circle cx="18" cy="16" r="3"/>
+      </svg>
+      <span>Audio</span>
+    </a>
+    <a href="#" class="nav-item" data-page="about">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="12" cy="12" r="10"/>
+        <line x1="12" y1="16" x2="12" y2="12"/>
+        <line x1="12" y1="8" x2="12.01" y2="8"/>
+      </svg>
+      <span>About</span>
+    </a>
+    <a href="#" class="nav-item" data-page="settings">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="12" cy="12" r="3"/>
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.83 0 1.65 1.65 0 0 0 0 2.34 2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.34 0 1.65 1.65 0 0 0 0 2.34 2 2 0 0 1 2.83 2.83l.06-.06a1.65 1.65 0 0 0 2.83-2.83l-.06-.06a1.65 1.65 0 0 0 0-2.34 2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 2.34 0 1.65 1.65 0 0 0 0-2.34 2 2 0 0 1-2.83-2.83z"/>
+      </svg>
+      <span>Settings</span>
+    </a>
+  </nav>
+
+  <div class="sidebar-footer">
+    <span class="version" id="app-version">v&hellip;</span>
+  </div>
+</aside>
+
+<!-- ── Main Content ────────────────────────────────────────── -->
+<main class="main-content">
+
+  <!-- Download Page -->
+  <section id="page-download" class="page active">
+    <header class="page-header">
+      <h1>Download Video</h1>
+      <p class="page-subtitle">Paste a URL below and configure your download options.</p>
+    </header>
+
+    <div class="card">
+      <!-- URL Input -->
+      <div class="form-group">
+        <label for="url-input" class="form-label">Video URL</label>
+        <div class="input-with-button">
+          <input type="text" id="url-input" placeholder="https://www.youtube.com/watch?v=..." autocomplete="off"/>
+        </div>
+      </div>
+
+      <!-- Quick Options Row -->
+      <div class="options-row">
+        <div class="form-group">
+          <label class="form-label">Quality / Format</label>
+          <select id="quality-select">
+            <option value="bestvideo+bestaudio/best" selected>Best (auto)</option>
+            <option value="mp4">MP4 only</option>
+            <option value="webm">WebM only</option>
+            <option value="wav">WAV Audio</option>
+            <option value="mp3">MP3 Audio</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Post-Processor</label>
+          <select id="postprocessor-select">
+            <option value="none">None</option>
+            <option value="mp4">Re-mux to MP4</option>
+            <option value="mkv" selected>Re-mux to MKV</option>
+            <option value="audio">Extract Audio</option>
+          </select>
+        </div>
+        <div class="form-group checkbox-group">
+          <label class="checkbox-label">
+            <input type="checkbox" id="subtitles-check"/>
+            <span>Download Subtitles</span>
+          </label>
+        </div>
+        <div class="form-group checkbox-group">
+          <label class="checkbox-label">
+            <input type="checkbox" id="merge-check" checked/>
+            <span>Merge if needed</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Action Button: after the options, so the URL field is not wedged between
+           the settings and the button that acts on them. -->
+      <div class="action-button">
+        <button id="start-btn" class="btn btn-primary" disabled>
+          <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          Start Download
+        </button>
+      </div>
+    </div>
+
+    <!-- Progress Area -->
+    <div id="progress-area" class="card hidden">
+      <div class="card-header">
+        <h3>Progress</h3>
+        <span id="status-badge" class="badge badge-pending">Pending</span>
+      </div>
+      <div class="progress-bar-container">
+        <div id="progress-bar" class="progress-bar" style="width:0%"></div>
+      </div>
+      <div id="progress-text" class="progress-text">0%</div>
+      <div id="log-area" class="log-area"></div>
+    </div>
+  </section>
+
+  <!-- Videos Page -->
+  <section id="page-videos" class="page">
+    <header class="page-header">
+      <h1>Videos</h1>
+      <p class="page-subtitle">Browse video files downloaded by this app.</p>
+    </header>
+
+    <!-- Conversion tray: the ONE window a conversion has. It opens the moment an encode is
+         started (no separate floating popup any more) and holds one row per job - progress,
+         status pill, its own Stop and the 4-line ffmpeg log - until you dismiss it.
+         Lives on this page; a job started from the Audio menu appears here. -->
+    <div id="conversion-tray" class="conversion-tray hidden">
+      <div class="conversion-tray-header">
+        <span id="conversion-tray-title">0 conversions running</span>
+      </div>
+      <div id="conversion-tray-rows" class="conversion-tray-rows"></div>
+    </div>
+
+    <!-- Bulk actions bar (hidden until selection) -->
+    <div id="bulk-actions" class="bulk-bar hidden">
+      <span id="selected-count">0 selected</span>
+      <div class="bulk-actions-right">
+        <button id="bulk-delete-btn" class="btn btn-danger btn-sm">
+          <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="3 6 5 6 21 6"/>
+            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+          </svg>
+          Delete Selected
+        </button>
+      </div>
+    </div>
+
+    <div class="card">
+      <!-- Table header -->
+      <div class="file-table-header">
+        <div class="col-select">
+          <input type="checkbox" id="select-all-checkbox" title="Select all files"/>
+        </div>
+        <div class="col-name">Filename</div>
+        <div class="col-type">Type / Bitrate</div>
+        <div class="col-date">Date</div>
+        <div class="col-size">Size</div>
+        <div class="col-actions">Actions</div>
+      </div>
+      <div id="downloads-list" class="file-list">
+        <p class="empty-state">No video files yet.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Audio Page -->
+  <section id="page-audio" class="page">
+    <header class="page-header">
+      <h1>Audio</h1>
+      <p class="page-subtitle">Browse audio files downloaded by this app.</p>
+    </header>
+
+    <!-- Bulk actions bar (hidden until selection) -->
+    <div id="audio-bulk-actions" class="bulk-bar hidden">
+      <span id="audio-selected-count">0 selected</span>
+      <div class="bulk-actions-right">
+        <button id="audio-bulk-delete-btn" class="btn btn-danger btn-sm">
+          <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="3 6 5 6 21 6"/>
+            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+          </svg>
+          Delete Selected
+        </button>
+      </div>
+    </div>
+
+    <div class="card">
+      <!-- Table header -->
+      <div class="file-table-header">
+        <div class="col-select">
+          <input type="checkbox" id="audio-select-all-checkbox" title="Select all files"/>
+        </div>
+        <div class="col-name">Filename</div>
+        <div class="col-type">Type / Bitrate</div>
+        <div class="col-date">Date</div>
+        <div class="col-size">Size</div>
+        <div class="col-actions">Convert Bit Rate</div>
+      </div>
+      <div id="audio-list" class="file-list">
+        <p class="empty-state">No audio files yet.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Settings Page -->
+  <section id="page-settings" class="page">
+    <header class="page-header">
+      <h1>Settings</h1>
+      <p class="page-subtitle">Configure application preferences and binary paths.</p>
+    </header>
+
+    <div class="card settings-card">
+      <form id="settings-form">
+        
+        <!-- Binary Paths Section -->
+        <fieldset class="settings-section">
+          <legend>Binary Paths</legend>
+          <div class="form-group">
+            <label for="setting-yt-dlp" class="form-label">yt-dlp Path</label>
+            <div class="path-input-group">
+              <input type="text" id="setting-yt-dlp" placeholder="bin/yt-dlp (or full path)"/>
+              <button type="button" class="btn btn-browse" onclick="browsePath('setting-yt-dlp')">
+                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+                  <polyline points="9 22 9 12 15 12 15 22"/>
+                </svg>
+                Browse
+              </button>
+            </div>
+            <small class="form-hint">e.g. <code>/usr/local/bin/yt-dlp</code>, <code>bin/yt-dlp.exe</code>, or a command on PATH</small>
+          </div>
+
+          <div class="form-group">
+            <label for="setting-ffmpeg" class="form-label">FFmpeg Path</label>
+            <div class="path-input-group">
+              <input type="text" id="setting-ffmpeg" placeholder="bin/ffmpeg (or full path)"/>
+              <button type="button" class="btn btn-browse" onclick="browsePath('setting-ffmpeg')">
+                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+                  <polyline points="9 22 9 12 15 12 15 22"/>
+                </svg>
+                Browse
+              </button>
+            </div>
+            <small class="form-hint">e.g. <code>/usr/bin/ffmpeg</code>, <code>bin\ffmpeg.exe</code>, or a command on PATH</small>
+          </div>
+
+          <div class="form-group">
+            <label for="setting-node" class="form-label">Node.js Path</label>
+            <div class="path-input-group">
+              <input type="text" id="setting-node" placeholder="nodejs (or full path)"/>
+              <button type="button" class="btn btn-browse" onclick="browsePath('setting-node')">
+                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+                  <polyline points="9 22 9 12 15 12 15 22"/>
+                </svg>
+                Browse
+              </button>
+            </div>
+            <small class="form-hint">Required for YouTube extraction (22.0.0+). e.g. <code>node</code>, <code>/usr/bin/nodejs</code>, or <code>C:\Program Files\nodejs\node.exe</code></small>
+          </div>
+        </fieldset>
+
+        <!-- Video Settings Section -->
+        <fieldset class="settings-section">
+          <legend>Video Settings</legend>
+          <div class="form-group">
+            <label for="setting-format" class="form-label">Default Format</label>
+            <input type="text" id="setting-format" placeholder="bestvideo+bestaudio/best"/>
+            <small class="form-hint">yt-dlp format selector expression</small>
+          </div>
+
+          <div class="form-group">
+            <label for="setting-output" class="form-label">Output Template</label>
+            <input type="text" id="setting-output" placeholder="%(title)s.%(ext)s"/>
+            <small class="form-hint">yt-dlp output filename template</small>
+          </div>
+
+          <div class="form-group checkbox-group">
+            <label class="checkbox-label">
+              <input type="checkbox" id="setting-subtitles"/>
+              <span>Always download subtitles</span>
+            </label>
+          </div>
+
+          <div class="form-group checkbox-group">
+            <label class="checkbox-label">
+              <input type="checkbox" id="setting-merge"/>
+              <span>Auto-merge audio/video streams</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <!-- Network Section -->
+        <fieldset class="settings-section">
+          <legend>Network</legend>
+          <div class="options-row">
+            <div class="form-group">
+              <label for="setting-host" class="form-label">Bind Address (HOST)</label>
+              <input type="text" id="setting-host" placeholder="127.0.0.1" autocomplete="off"/>
+              <small class="form-hint"><code>127.0.0.1</code> this machine only ·
+                <code>0.0.0.0</code> all interfaces (let other devices connect) ·
+                or one IP such as <code>192.168.1.50</code></small>
+            </div>
+            <div class="form-group">
+              <label for="setting-port" class="form-label">Port (PORT)</label>
+              <input type="text" id="setting-port" placeholder="5000" autocomplete="off"/>
+              <small class="form-hint">Restart the app after changing HOST or PORT — they are read once at startup.</small>
+            </div>
+          </div>
+          <div class="network-panel" id="network-panel">
+            <div class="storage-row">
+              <span class="storage-label">Currently serving</span>
+              <span class="storage-value" id="network-current">&hellip;</span>
+            </div>
+            <div class="storage-row">
+              <span class="storage-label">Configured bind</span>
+              <span class="storage-value" id="network-configured">&hellip;</span>
+            </div>
+            <div class="network-hint" id="network-hint"></div>
+          </div>
+        </fieldset>
+
+        <!-- Downloads Section -->
+        <fieldset class="settings-section">
+          <legend>Downloads</legend>
+          <div class="form-group">
+            <label for="setting-download-location" class="form-label">Download Location</label>
+            <div class="path-input-group">
+              <input type="text" id="setting-download-location" placeholder="downloads" autocomplete="off"/>
+              <button type="button" class="btn btn-browse" onclick="browsePath('setting-download-location', 'directory')">
+                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+                  <polyline points="9 22 9 12 15 12 15 22"/>
+                </svg>
+                Browse
+              </button>
+            </div>
+            <small class="form-hint">Folder name relative to the project root (<code>downloads</code>), absolute (<code>/srv/media</code>, <code>D:\Media</code>), or <code>~</code>-relative (<code>~\Downloads</code>).</small>
+          </div>
+
+          <div class="form-group">
+            <label for="setting-postproc" class="form-label">Default Post-Processing</label>
+            <select id="setting-postproc">
+              <option value="none">None</option>
+              <option value="mp4">Re-mux to MP4</option>
+              <option value="mkv" selected>Re-mux to MKV</option>
+              <option value="audio">Extract Audio</option>
+            </select>
+            <small class="form-hint">What yt-dlp does with each finished download. Re-muxing copies the
+              streams into another container; extracting audio converts it.</small>
+          </div>
+
+          <div class="storage-panel" id="storage-panel">
+            <div class="storage-row">
+              <span class="storage-label">Location</span>
+              <span class="storage-value" id="storage-path">&hellip;</span>
+            </div>
+            <div class="storage-row">
+              <span class="storage-label">Free space</span>
+              <span class="storage-value" id="storage-free">&hellip;</span>
+            </div>
+            <div class="storage-row">
+              <span class="storage-label">Drive size</span>
+              <span class="storage-value" id="storage-total">&hellip;</span>
+            </div>
+            <div class="storage-bar"><div class="storage-bar-fill" id="storage-bar-fill"></div></div>
+            <div class="storage-hint" id="storage-hint"></div>
+          </div>
+
+          <div class="form-group checkbox-group">
+            <label class="checkbox-label">
+              <input type="checkbox" id="setting-scrub-url"/>
+              <span>Ignore URL parameters after the video ID (drop everything from <code>&amp;</code>)</span>
+            </label>
+            <small class="form-hint">Applies to the Download and Play URLs you paste. Turn off if a site needs its query string.</small>
+          </div>
+        </fieldset>
+
+        <!-- Hardware Acceleration Section -->
+        <fieldset class="settings-section">
+          <legend>Hardware Acceleration</legend>
+          <div class="form-group checkbox-group">
+            <label class="checkbox-label">
+              <input type="checkbox" id="setting-hw-accel"/>
+              <span>Use the GPU to re-encode video when converting files</span>
+            </label>
+            <small class="form-hint">Video only. Audio targets (MP3/AAC/FLAC/WAV) have no GPU
+              encoder to hand over to and always run on the CPU. Downloads are unaffected —
+              they copy streams rather than re-encode them.</small>
+          </div>
+
+          <div class="form-group">
+            <label for="setting-hw-encoder" class="form-label">Encoder</label>
+            <select id="setting-hw-encoder">
+              <option value="">Auto — best available</option>
+            </select>
+            <small class="form-hint">The list holds only encoders that passed a real test encode
+              on this machine, not everything FFmpeg was built with.</small>
+          </div>
+
+          <div class="storage-panel hw-panel" id="hw-panel">
+            <div class="storage-row">
+              <span class="storage-label">FFmpeg</span>
+              <span class="storage-value" id="hw-ffmpeg">&hellip;</span>
+            </div>
+            <div class="storage-row">
+              <span class="storage-label">Hardware encoding</span>
+              <span class="storage-value" id="hw-status">&hellip;</span>
+            </div>
+            <ul class="hw-details" id="hw-details"></ul>
+            <div class="hw-actions">
+              <button type="button" class="btn btn-sm" id="hw-redetect">Re-detect</button>
+            </div>
+            <div class="storage-hint" id="hw-hint"></div>
+          </div>
+        </fieldset>
+
+        <!-- Logging Section -->
+        <fieldset class="settings-section">
+          <legend>Logging</legend>
+          <div class="form-group checkbox-group">
+            <label class="checkbox-label">
+              <input type="checkbox" id="setting-logging-enabled"/>
+              <span>Write a log file</span>
+            </label>
+            <small class="form-hint">Off by default. Console output is unaffected — this only decides
+              whether a rolling <code>logs/portal.log</code> is kept on disk.</small>
+          </div>
+
+          <div class="options-row">
+            <div class="form-group">
+              <label for="setting-log-level" class="form-label">Level</label>
+              <select id="setting-log-level">
+                <option value="info">info — requests, jobs, warnings</option>
+                <option value="debug">debug — adds URLs and full command lines</option>
+                <option value="warning">warning</option>
+                <option value="error">error</option>
+                <option value="critical">critical</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="setting-log-dir" class="form-label">Log Folder</label>
+              <input type="text" id="setting-log-dir" placeholder="logs" autocomplete="off"/>
+            </div>
+          </div>
+
+          <div class="storage-panel" id="log-panel">
+            <div class="storage-row">
+              <span class="storage-label">File logging</span>
+              <span class="storage-value" id="log-status">&hellip;</span>
+            </div>
+            <div class="storage-row">
+              <span class="storage-label">Current file</span>
+              <span class="storage-value" id="log-file">&hellip;</span>
+            </div>
+            <div class="storage-hint" id="log-hint"></div>
+          </div>
+        </fieldset>
+
+        <button type="submit" class="btn btn-primary btn-block">Save Settings</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- About Page -->
+  <section id="page-about" class="page">
+    <header class="page-header">
+      <h1>About</h1>
+      <p class="page-subtitle">What this build is, and whether it can reach its tools.</p>
+    </header>
+
+    <!-- The facts you act on first: which build, which repository, what licence,
+         then the two questions every install asks - are my binaries there, and will
+         this machine encode on a GPU. Everything else is detail below. -->
+    <div class="card about-hero">
+      <div class="about-title-row">
+        <span class="about-name" id="about-name">yt-dlp Portal</span>
+        <span class="version-badge" id="about-version">v&hellip;</span>
+        <span class="license-badge" id="about-license">MIT</span>
+      </div>
+      <p class="about-description">A browser-based front end for yt-dlp: queue a download, watch it
+        progress, then manage, convert and play the files on disk.</p>
+      <div class="about-facts" id="about-facts"></div>
+      <div class="about-links">
+        <a id="about-repo-link" class="btn btn-sm" href="#" target="_blank" rel="noopener noreferrer">
+          <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+            <polyline points="15 3 21 3 21 9"/>
+            <line x1="10" y1="14" x2="21" y2="3"/>
+          </svg>
+          <span id="about-repo-label">Repository</span>
+        </a>
+        <button type="button" id="about-refresh" class="btn btn-sm">Refresh</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 class="about-section-title">Binaries</h2>
+      <p class="about-section-note">Detected means the configured path runs and reported its own
+        version. A red row names the path it tried, so the fix is obvious from here. To update a
+        tool, install it from your OS package manager (<code>apt install yt-dlp</code>,
+        <code>winget upgrade yt-dlp</code>) or drop the newest release in the <code>bin/</code>
+        folder shown on each row, then press <em>Refresh</em> above.</p>
+      <div id="about-binaries" class="status-list">
+        <p class="empty-state">Loading&hellip;</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 class="about-section-title">Hardware encoding</h2>
+      <p class="about-section-note">Decided by running a short real test encode per encoder, never by
+        reading a feature list. Video only - audio conversion always uses the CPU, and MKV is a
+        remux that needs no GPU at all. This page only reports what is already known; detection is
+        started from <strong>Settings &rarr; Hardware Acceleration &rarr; Re-detect</strong>.</p>
+      <div id="about-hardware" class="status-list">
+        <p class="empty-state">Loading&hellip;</p>
+      </div>
+      <!-- Read-only: no control here may start test encodes, so About can be opened as
+           often as you like without ever spawning a probe. -->
+      <div class="hw-actions">
+        <span id="about-hw-progress" class="about-hw-progress"></span>
+        <span id="about-hw-note" class="about-hw-progress"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 class="about-section-title">Runtime &amp; paths</h2>
+      <p class="about-section-note">The same facts as JSON, for sharing: open <code>/api/diag</code>.</p>
+      <div class="about-grid" id="about-details">
+        <p class="empty-state">Loading&hellip;</p>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<!-- Browse Modal -->
+<div id="browse-modal" class="browse-modal">
+  <div class="browse-modal-content">
+    <div class="browse-modal-header">
+      <h3>Browse Files</h3>
+      <button type="button" class="browse-modal-close" onclick="closeModal()">&times;</button>
+    </div>
+    <div class="browse-modal-body">
+      <div class="browse-path-bar">
+        <input type="text" id="browse-path-input" placeholder="Type or paste a folder path" autocomplete="off" spellcheck="false"/>
+        <button type="button" id="browse-path-go" class="btn btn-sm">Go</button>
+      </div>
+      <div class="browse-path-display">
+        <span>📂</span>
+        <span id="browse-current-path">(select a location)</span>
+      </div>
+      <div id="browse-file-list" class="browse-file-list">
+        <!-- File list will be populated dynamically -->
+      </div>
+    </div>
+    <div class="browse-modal-footer">
+      <button type="button" class="btn btn-sm" onclick="closeModal()">Cancel</button>
+      <button type="button" class="btn btn-sm btn-primary" id="browse-select-folder-btn"
+              style="display:none" onclick="selectCurrentFolder()">Select this folder</button>
+    </div>
+  </div>
+</div>
+
+<!-- Delete Confirmation Modal -->
+<div id="confirm-modal" class="browse-modal">
+  <div class="browse-modal-content confirm-modal-content">
+    <div class="browse-modal-header">
+      <h3 id="confirm-title">Delete files?</h3>
+      <button type="button" class="browse-modal-close" onclick="resolveConfirm(false)">&times;</button>
+    </div>
+    <div class="browse-modal-body">
+      <p class="confirm-lead" id="confirm-lead"></p>
+      <ul class="confirm-file-list" id="confirm-file-list"></ul>
+      <p class="confirm-warning">This cannot be undone.</p>
+    </div>
+    <div class="browse-modal-footer">
+      <button type="button" class="btn btn-sm" id="confirm-cancel-btn">Cancel</button>
+      <button type="button" class="btn btn-sm btn-danger" id="confirm-ok-btn">Delete</button>
+    </div>
+  </div>
+</div>
+
+<script src="/static/js/app.js?v={{ app_version }}"></script>
+</body>
+</html>

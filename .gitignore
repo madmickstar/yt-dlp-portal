@@ -1,0 +1,60 @@
+# Byte-compiled / optimized / DLLs
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Distribution / packaging
+dist/
+build/
+*.egg-info/
+*.egg
+
+# Tooling caches
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# yt-dlp-portal specific
+.env
+
+# Caches the systemd unit points here (XDG_CACHE_HOME=<project>/.cache) so yt-dlp
+# and Node.js have somewhere writable: the service account has no home directory.
+.cache/
+
+# Binaries (add your yt-dlp and ffmpeg here)
+bin/*
+!bin/.gitkeep
+
+# Downloaded media
+downloads/*
+!downloads/.gitkeep
+
+# Runtime logs (rotating: portal.log + .1 ... .5)
+logs/
+
+# Traversal-probe fixture tests/test_crossplatform.py writes and removes at the root;
+# ignored in case a run is interrupted mid-suite.
+zz-traversal-probe.txt
+
+# Optional UI harness (tests/ui_check.js)
+tests/node_modules/
+tests/package-lock.json
+tests/package.json
+
+# Internal handoff note (not part of the published repo)
+HANDOFF.md

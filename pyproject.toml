@@ -1,0 +1,84 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yt-dlp-portal"
+description = "A browser-based frontend for yt-dlp video downloader"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [
+    {name = "madmickstar"},
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Web Environment",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Internet :: WWW/HTTP :: Dynamic Content",
+    "Topic :: Multimedia :: Video",
+]
+dependencies = [
+    "flask>=3.0",
+    "python-dotenv>=1.0",
+]
+
+# Dynamic version — read from yt_dlp_portal.__init__.__version__. Must stay inside
+# [project]: a later [project.*] table would swallow it and setuptools then demands a
+# literal version, breaking `pip install <dir>` (editable installs hide this).
+dynamic = ["version"]
+
+[project.optional-dependencies]
+dev = ["ruff>=0.6"]
+
+[project.scripts]
+yt-dlp-portal = "yt_dlp_portal.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["yt_dlp_portal*"]
+
+[tool.setuptools.package-data]
+yt_dlp_portal = ["templates/**/*", "static/**/*"]
+
+# Tell setuptools where to read the version from
+[tool.setuptools.dynamic]
+version = {attr = "yt_dlp_portal.__version__"}
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+extend-exclude = ["bin", "downloads", "logs", "tests/node_modules"]
+
+[tool.ruff.lint]
+# Default rules plus the readability/bugbear families, minus the opinions this
+# codebase deliberately disagrees with (subprocess.run is checked by hand,
+# broad excepts are the point of the crash guards).
+select = ["E4", "E7", "E9", "F", "I", "N", "UP", "B", "C4", "SIM", "RET"]
+ignore = [
+    "B008",   # function call in default argument
+    "B905",   # zip() without strict= (py310 target)
+    "E731",   # lambda assignment used for small local helpers
+    "RET504", # unnecessary assignment before return
+    "SIM105", # contextlib.suppress instead of try/except/pass
+]
+
+[tool.ruff.lint.isort]
+# Matches format.skip-magic-trailing-comma; a trailing comma in an import block
+# should not force one name per line either.
+split-on-trailing-comma = false
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B017", "E402", "N806", "SIM101", "SIM102", "SIM115"]
+
+[tool.ruff.format]
+quote-style = "double"
+# Keep the codebase's compact groupings: a trailing comma alone should not force
+# one-argument-per-line (that turned dense tuples into 20-line columns).
+skip-magic-trailing-comma = true
