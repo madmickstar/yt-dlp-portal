@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8"/>
-  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
   <title>yt-dlp Portal</title>
   <!-- The tab icon is the sidebar triangle, so the app looks like itself in a tab bar.
        Versioned like the stylesheet: an upgraded build must not keep the old icon. -->
@@ -15,8 +15,19 @@
 </head>
 <body>
 
+<!-- ── Mobile top bar (shown below 768px only) ─────────────── -->
+<header class="mobile-topbar">
+  <button type="button" class="menu-toggle" id="menu-toggle" aria-label="Open menu" aria-expanded="false" aria-controls="sidebar">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
+    </svg>
+  </button>
+  <span class="mobile-title">yt-dlp Portal</span>
+</header>
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
 <!-- ── Sidebar ─────────────────────────────────────────────── -->
-<aside class="sidebar">
+<aside class="sidebar" id="sidebar">
   <div class="sidebar-header">
     <svg class="logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
       <polygon points="5 3 19 12 5 21 5 3"/>
@@ -140,12 +151,31 @@
       </div>
     </div>
 
-    <!-- Progress Area -->
+    <!-- Queue: downloads wait here and run one at a time, in the order added.
+         Sits between the URL card and the details of the download that is running. -->
+    <div id="queue-area" class="card hidden">
+      <div class="card-header">
+        <h3>Queue</h3>
+        <span id="queue-count" class="badge badge-pending">0 waiting</span>
+      </div>
+      <div id="queue-list" class="queue-list"></div>
+    </div>
+
+    <!-- Progress Area: the download that is running now (or the last one that finished) -->
     <div id="progress-area" class="card hidden">
       <div class="card-header">
         <h3>Progress</h3>
-        <span id="status-badge" class="badge badge-pending">Pending</span>
+        <div class="progress-header-right">
+          <span id="status-badge" class="badge badge-pending">Pending</span>
+          <button id="cancel-download-btn" class="btn btn-danger btn-sm hidden" type="button">
+            <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+            Cancel
+          </button>
+        </div>
       </div>
+      <div id="progress-url" class="progress-url"></div>
       <div class="progress-bar-container">
         <div id="progress-bar" class="progress-bar" style="width:0%"></div>
       </div>
@@ -614,7 +644,7 @@
     <div class="browse-modal-body">
       <p class="confirm-lead" id="confirm-lead"></p>
       <ul class="confirm-file-list" id="confirm-file-list"></ul>
-      <p class="confirm-warning">This cannot be undone.</p>
+      <p class="confirm-warning" id="confirm-warning">This cannot be undone.</p>
     </div>
     <div class="browse-modal-footer">
       <button type="button" class="btn btn-sm" id="confirm-cancel-btn">Cancel</button>

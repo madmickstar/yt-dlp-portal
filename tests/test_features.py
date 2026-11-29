@@ -1125,7 +1125,10 @@ r.check(
     "js: bitrate column helper wired",
     "fetchBitrates" in js and 'audio-bitrate">${formatBitrate(bitrate)}' in js,
 )
-r.check("js: log cleared only on start", js.count("$('#log-area').textContent = 'Starting…'") == 1)
+# Since the queue (0.6.5) the log is only ever written from the server's snapshot of the
+# current job, so a click or a page switch cannot blank it; 'Starting…' is just the
+# placeholder for a job that has produced no output yet.
+r.check("js: log written only from the queue snapshot", js.count("|| 'Starting…'") == 1 and js.count("textContent = 'Starting…'") == 0)
 r.check("css: log area preserves newlines", "white-space: pre-wrap" in css)
 r.check("js: About page renders binding rows", "Serving now" in js and "Configured bind" in js)
 r.check(

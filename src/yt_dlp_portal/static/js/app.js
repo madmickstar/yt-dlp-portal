@@ -1,7 +1,8 @@
 /* ── State ─────────────────────────────────────────────────── */
 const state = {
-  currentJobId: null,
-  pollInterval: null,
+  queueTimer: null,     // polling timer for /api/queue (runs only while something is active)
+  queueSignature: '',   // last rendered queue, so an unchanged list is not rebuilt (and clicks kept)
+  queueBusy: false,
 };
 
 /* ── DOM refs ──────────────────────────────────────────────── */
@@ -14,8 +15,41 @@ $$('.nav-item').forEach((item) => {
     e.preventDefault();
     const page = item.dataset.page;
     navigateTo(page);
+    setSidebarOpen(false); // phones: picking a page closes the drawer
   });
 });
+
+/* Mobile drawer. Below 768px the sidebar is off-canvas; the hamburger, the backdrop,
+   Escape and a resize back to desktop width all go through this one function. */
+function setSidebarOpen(open) {
+  const sidebar = $('#sidebar');
+  const backdrop = $('#sidebar-backdrop');
+  const toggle = $('#menu-toggle');
+  if (!sidebar) return;
+  sidebar.classList.toggle('open', open);
+  if (backdrop) backdrop.classList.toggle('show', open);
+  if (toggle) {
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+  }
+  document.body.classList.toggle('menu-open', open);
+}
+(() => {
+  const toggle = $('#menu-toggle');
+  const backdrop = $('#sidebar-backdrop');
+  if (toggle) toggle.addEventListener('click', () => setSidebarOpen(!$('#sidebar').classList.contains('open')));
+  if (backdrop) backdrop.addEventListener('click', () => setSidebarOpen(false));
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setSidebarOpen(false); });
+  // Growing past phone width closes the drawer. Guarded: matchMedia is missing in some
+  // embedded/test browsers and older Safari only has addListener - an unguarded call
+  // here aborted the whole script.
+  if (window.matchMedia) {
+    const mq = window.matchMedia('(min-width: 769px)');
+    const onChange = (e) => { if (e.matches) setSidebarOpen(false); };
+    if (mq.addEventListener) mq.addEventListener('change', onChange);
+    else if (mq.addListener) mq.addListener(onChange);
+  }
+})();
 
 function navigateTo(page) {
   // Nav items
@@ -26,7 +60,7 @@ function navigateTo(page) {
 
   // Opening Download clears only the URL box so the next link can be pasted.
   // Progress and log deliberately stay untouched: they show what happened last.
-  if (page === 'download') $('#url-input').value = '';
+  if (page === 'download') { $('#url-input').value = ''; refreshQueue(); }
   if (page === 'videos') loadDownloads();
   if (page === 'audio') loadAudioFiles();
   if (page === 'settings') { loadSettingsForm(); loadStorage(); loadNetworkStatus(); loadHardware(); }
@@ -883,7 +917,7 @@ async function loadDirectoryContents(path) {
 
     if (data.error) {
       showToast(data.error, 'error');
-      fileList.innerHTML = `<p class="empty-state">${data.error}</p>`;
+      fileList.innerHTML = `<p class="empty-state">${escapeHtml(data.error)}</p>`;
       return;
     }
 
@@ -1081,14 +1115,8 @@ async function startDownload() {
   // Save these as defaults
   await saveSettings(settings);
 
-  // Show progress area. This is the only place the log is cleared: navigating to
-  // the Download page leaves the previous run visible.
-  $('#progress-area').classList.remove('hidden');
-  updateStatusBadge('pending');
-  setProgress(0);
-  $('#log-area').textContent = 'Starting…';
-
-  // Call API
+  // Add to the queue. The server runs downloads one at a time; the options chosen above
+  // are captured with this entry, so changing them for the next video leaves it alone.
   try {
     const res = await fetch('/api/download', {
       method: 'POST',
@@ -1098,52 +1126,138 @@ async function startDownload() {
     const json = await res.json();
     if (json.error) throw new Error(json.error);
 
-    state.currentJobId = json.job_id;
     if (json.scrubbed) showToast(`URL trimmed to ${json.url}`);
-    startPolling(json.job_id);
+    showToast(json.queued ? `Added to the queue (${json.ahead} ahead)` : 'Download started');
+    $('#url-input').value = '';          // ready for the next link
+    $('#start-btn').disabled = true;
+    refreshQueue();
+    startQueuePolling();
   } catch (err) {
-    $('#log-area').textContent = err.message;
-    updateStatusBadge('failed');
+    showToast(err.message, 'error');
   }
 }
 
-
-
-/* ── Polling ───────────────────────────────────────────────── */
-function startPolling(jobId) {
-  if (state.pollInterval) clearInterval(state.pollInterval);
-  state.pollInterval = setInterval(() => pollJob(jobId), 1500);
-  // One immediate poll
-  pollJob(jobId);
+/* ── Queue + current download ──────────────────────────────── */
+function startQueuePolling() {
+  if (!state.queueTimer) state.queueTimer = setInterval(refreshQueue, 1500);
 }
 
-async function pollJob(jobId) {
+function stopQueuePolling() {
+  if (state.queueTimer) clearInterval(state.queueTimer);
+  state.queueTimer = null;
+}
+
+async function refreshQueue() {
+  if (state.queueBusy) return;           // never stack requests on a slow server
+  state.queueBusy = true;
   try {
-    const res = await fetch(`/api/job/${jobId}`);
-    const job = await res.json();
-    if (job.error) return;
-
-    updateStatusBadge(job.status);
-    setProgress(job.progress);
-    if (job.log) $('#log-area').textContent = job.log;
-    if (job.message && job.status !== 'running') {
-      $('#log-area').textContent += `\n\n${job.message}`;
-    }
-
-    if (['completed', 'failed'].includes(job.status)) {
-      clearInterval(state.pollInterval);
-      state.pollInterval = null;
-    }
+    const res = await fetch('/api/queue');
+    const snap = await res.json();
+    renderQueue(snap.waiting || []);
+    renderCurrent(snap.current);
+    // Poll while anything is running or waiting; once idle, one last render is enough.
+    if (snap.busy || (snap.waiting || []).length) startQueuePolling();
+    else stopQueuePolling();
   } catch (_) {
-    clearInterval(state.pollInterval);
-    state.pollInterval = null;
+    stopQueuePolling();
+  } finally {
+    state.queueBusy = false;
   }
 }
+
+function renderQueue(waiting) {
+  const area = $('#queue-area');
+  area.classList.toggle('hidden', waiting.length === 0);
+  const sig = JSON.stringify(waiting.map((w) => [w.job_id, w.status, w.position]));
+  if (sig === state.queueSignature) return;
+  state.queueSignature = sig;
+
+  const paused = waiting.filter((w) => w.status === 'paused').length;
+  $('#queue-count').textContent =
+    `${waiting.length} waiting` + (paused ? ` · ${paused} paused` : '');
+
+  $('#queue-list').innerHTML = waiting.map((w) => {
+    const isPaused = w.status === 'paused';
+    const pauseBtn = isPaused
+      ? `<button type="button" class="btn btn-sm queue-btn" data-action="resume" data-id="${escapeHtml(w.job_id)}" title="Resume" aria-label="Resume">
+           <svg class="btn-icon" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg><span class="queue-btn-label">Resume</span></button>`
+      : `<button type="button" class="btn btn-sm queue-btn" data-action="pause" data-id="${escapeHtml(w.job_id)}" title="Pause" aria-label="Pause">
+           <svg class="btn-icon" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg><span class="queue-btn-label">Pause</span></button>`;
+    return `<div class="queue-item${isPaused ? ' paused' : ''}">
+      <span class="queue-pos">${w.position}</span>
+      <div class="queue-main">
+        <span class="queue-url" title="${escapeHtml(w.url)}">${escapeHtml(w.url)}</span>
+        ${isPaused ? '<span class="badge badge-paused">Paused</span>' : '<span class="badge badge-queued">Queued</span>'}
+      </div>
+      <div class="queue-actions">
+        ${pauseBtn}
+        <button type="button" class="btn btn-sm btn-danger queue-btn" data-action="cancel" data-id="${escapeHtml(w.job_id)}" title="Cancel" aria-label="Cancel">
+          <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg><span class="queue-btn-label">Cancel</span></button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function renderCurrent(job) {
+  const area = $('#progress-area');
+  if (!job) { area.classList.add('hidden'); state.currentJobId = null; return; }
+  area.classList.remove('hidden');
+  state.currentJobId = job.job_id;
+
+  updateStatusBadge(job.status);
+  setProgress(job.progress || 0);
+  $('#progress-url').textContent = job.url || '';
+  $('#progress-url').title = job.url || '';
+  const text = job.log || '';
+  const final = job.message && job.status !== 'running' ? `\n\n${job.message}` : '';
+  $('#log-area').textContent = (text + final).trim() || 'Starting…';
+  // Cancel is offered only while this download is actually running.
+  $('#cancel-download-btn').classList.toggle('hidden', job.status !== 'running');
+}
+
+async function queueAction(action, jobId) {
+  const urls = {
+    pause: `/api/queue/${jobId}/pause`,
+    resume: `/api/queue/${jobId}/resume`,
+    cancel: `/api/cancel/${jobId}`,
+  };
+  try {
+    const res = await fetch(urls[action], { method: 'POST' });
+    const json = await res.json();
+    if (json.error && !res.ok) throw new Error(json.error);
+    if (action === 'cancel') showToast(json.message || 'Cancelled');
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+  state.queueSignature = '';             // force a redraw with the new state
+  await refreshQueue();
+  startQueuePolling();
+}
+
+$('#queue-list').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-action]');
+  if (btn) queueAction(btn.dataset.action, btn.dataset.id);
+});
+
+$('#cancel-download-btn').addEventListener('click', async () => {
+  const jobId = state.currentJobId;
+  if (!jobId) return;
+  const confirmed = await showConfirmModal('Cancel this download?', [], {
+    lead: 'The download stops and anything fetched so far is deleted. An earlier copy of this video, if there is one, is kept.',
+    warning: '',
+    okLabel: 'Cancel download',
+    cancelLabel: 'Keep downloading',
+  });
+  if (confirmed) queueAction('cancel', jobId);
+});
 
 function updateStatusBadge(status) {
   const badge = $('#status-badge');
   badge.className = 'badge';
-  const labels = { pending: 'Pending', running: 'Running', completed: 'Completed', failed: 'Failed' };
+  const labels = {
+    pending: 'Pending', queued: 'Queued', paused: 'Paused', running: 'Downloading',
+    completed: 'Completed', failed: 'Failed', cancelled: 'Cancelled',
+  };
   badge.textContent = labels[status] || status;
   badge.classList.add(`badge-${status}`);
 }
@@ -1152,6 +1266,8 @@ function setProgress(pct) {
   $('#progress-bar').style.width = `${Math.min(pct, 100)}%`;
   $('#progress-text').textContent = `${Math.min(pct, 100)}%`;
 }
+
+refreshQueue();  // page load: pick up a download/queue already in progress
 
 /* ── Downloads List ────────────────────────────────────────── */
 let selectedFiles = new Set();
@@ -1211,12 +1327,12 @@ async function loadDownloads() {
       const bitrate = bitrateMap[f.name];
       
       return `
-        <div class="file-item" data-filename="${f.name}">
+        <div class="file-item" data-filename="${escapeHtml(f.name)}">
           <div class="col-select">
-            <input type="checkbox" class="file-checkbox" data-filename="${f.name}"/>
+            <input type="checkbox" class="file-checkbox" data-filename="${escapeHtml(f.name)}"/>
           </div>
           <div class="col-name">
-            <span class="file-name" title="${f.name}">${f.name}</span>
+            <span class="file-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span>
           </div>
           <div class="col-type">
             <div class="audio-file-type">
@@ -1234,7 +1350,7 @@ async function loadDownloads() {
                 <line x1="12" y1="15" x2="12" y2="3"/>
               </svg>
             </a>
-            <button class="btn btn-sm btn-play-file" data-filename="${f.name}" title="Play">
+            <button class="btn btn-sm btn-play-file" data-filename="${escapeHtml(f.name)}" title="Play">
               <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <polygon points="5 3 19 12 5 21 5 3"/>
               </svg>
@@ -1413,12 +1529,12 @@ async function loadAudioFiles() {
       const date = new Date(f.modified * 1000).toLocaleDateString();
       
       return `
-        <div class="file-item" data-filename="${f.name}" data-bitrate="${bitrate || ''}">
+        <div class="file-item" data-filename="${escapeHtml(f.name)}" data-bitrate="${bitrate || ''}">
           <div class="col-select">
-            <input type="checkbox" class="audio-file-checkbox" data-filename="${f.name}"/>
+            <input type="checkbox" class="audio-file-checkbox" data-filename="${escapeHtml(f.name)}"/>
           </div>
           <div class="col-name">
-            <span class="file-name" title="${f.name}">${f.name}</span>
+            <span class="file-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span>
           </div>
           <div class="col-type">
             <div class="audio-file-type">
@@ -1436,7 +1552,7 @@ async function loadAudioFiles() {
                 <line x1="12" y1="15" x2="12" y2="3"/>
               </svg>
             </a>
-            <button class="btn btn-sm btn-play-file" data-filename="${f.name}" title="Play">
+            <button class="btn btn-sm btn-play-file" data-filename="${escapeHtml(f.name)}" title="Play">
               <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <polygon points="5 3 19 12 5 21 5 3"/>
               </svg>
@@ -1461,7 +1577,7 @@ async function loadAudioFiles() {
 
     // Populate bitrate conversion options for each file
     audioFiles.forEach((f) => {
-      const row = document.querySelector(`.file-item[data-filename="${f.name}"]`);
+      const row = document.querySelector(`.file-item[data-filename="${escapeHtml(f.name)}"]`);
       if (!row) return;
       
       const currentBitrate = parseInt(row.dataset.bitrate) || 0;
@@ -1647,11 +1763,18 @@ function updateAudioBulkBar() {
 // other handler and the files were deleted anyway.
 let confirmResolve = null;
 
-function showConfirmModal(title, files) {
+// opts lets other prompts reuse the same dialog (Cancel download): lead, warning
+// ('' hides it), okLabel and cancelLabel. Defaults are the delete-files wording.
+function showConfirmModal(title, files, opts = {}) {
   const modal = document.getElementById('confirm-modal');
   document.getElementById('confirm-title').textContent = title;
-  document.getElementById('confirm-lead').textContent =
+  document.getElementById('confirm-lead').textContent = opts.lead ??
     `${files.length} file${files.length === 1 ? '' : 's'} will be removed from the downloads folder:`;
+  const warning = document.getElementById('confirm-warning');
+  warning.textContent = opts.warning ?? 'This cannot be undone.';
+  warning.classList.toggle('hidden', !warning.textContent);
+  document.getElementById('confirm-ok-btn').textContent = opts.okLabel ?? 'Delete';
+  document.getElementById('confirm-cancel-btn').textContent = opts.cancelLabel ?? 'Cancel';
 
   const list = document.getElementById('confirm-file-list');
   list.innerHTML = '';

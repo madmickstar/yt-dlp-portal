@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Versioning Scheme:** `x.y.z` — **x** breaking API/UI changes · **y** new features (backward compatible) · **z** bug fixes only.
 
+## [0.6.5] - 2026-11-24
+
+### Added
+- **Mobile navigation.** Below 768px a top bar with a hamburger button opens the sidebar as a drawer (backdrop, Escape and picking a page close it). The drawer used to be off-screen with no control to open it, and was 0px wide even if opened.
+- **File actions on phones.** Download / Play / Convert now sit on a second row under each file instead of being hidden.
+
+- **Download queue.** Downloads now run one at a time, in the order added; a second video no longer replaces the first one's progress. The Download page gets a **Queue** card (between the URL card and the Progress card) listing waiting videos, each with **Pause / Resume** and **Cancel** on the right. The running download has a **Cancel** button (confirmation dialog) that stops yt-dlp and deletes the partial files. New API: `GET /api/queue`, `POST /api/queue/<id>/pause|resume`; `POST /api/cancel/<id>` now accepts downloads (it returned 409 before). Reloading the page picks up a download already in progress. Added `tests/test_queue.py`.
+
+### Changed
+- Options chosen for a download are captured when it is added to the queue, so changing them for the next video leaves queued ones alone.
+- `POST /api/clear-jobs` clears finished jobs only; queued/running ones are kept.
+- The confirmation dialog is reusable (custom title, wording and button labels) and is used for Cancel download; still no native `confirm()`.
+- **Re-download no longer deletes first.** Existing copies of the video are moved into a hidden `.redownload-<job>` folder, removed only when the new download succeeds, and put back if it fails. A crash mid-download is recovered at next startup. The `--simulate` lookup now runs in the worker thread, so `POST /api/download` returns immediately.
+- Binary downloads time out after 60 s of silence instead of hanging, yt-dlp is swapped in only once fully downloaded, and "file in use" on Windows gets a plain-language message.
+- The in-memory job list keeps at most 200 jobs; the oldest finished ones are dropped.
+
+### Fixed
+- Mobile drawer script aborted in browsers without `matchMedia` (and used an API missing from older Safari); now guarded.
+- **Progress bar** showed the tenths digit (45.3% -> 3%) and ignored 100% lines.
+- **Option injection:** a pasted URL beginning with `-` (e.g. `--exec=...`) was read by yt-dlp as a flag. URLs are now passed after `--` and such values are rejected.
+- **Stored XSS:** file names were inserted into the Videos/Audio lists unescaped.
+- **GPU -> CPU conversion fallback never ran**: a failed GPU encode leaves a 0-byte output, which blocked the retry. Failed conversions also no longer leave that file behind.
+- Missing/invalid JSON bodies return 400 instead of 500; the downloads list survives a file vanishing mid-listing.
+
 ## [0.6.4] - 2026-10-15
 
 ### Changed

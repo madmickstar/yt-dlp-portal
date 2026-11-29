@@ -17,6 +17,7 @@ GPU re-encode from a dark web UI, on Windows or Linux.
 - **Conversion** — MKV is a stream-copy remux; MP4/WebM re-encode and are offered only when a hardware encoder was detected
 - **GPU video encoding** *(opt-in)* — real test encodes decide which backends work, conversions fall back to the CPU automatically
 - **About page** — build, repository and licence up front, then a green/red status row per binary (yt-dlp, FFmpeg, Node.js) with its detected version and the path each setting resolved to, plus a read-only row for hardware encoding
+- **Download queue** — downloads run one at a time, in the order added; waiting videos can be paused or cancelled, and the running one can be cancelled
 - **Live progress** — real-time progress bar plus terminal-style log output
 - **Version tracking** — `/api/version`, About, `--version` and [CHANGELOG.md](CHANGELOG.md) all report the same build
 
@@ -199,8 +200,25 @@ of sight.
 it had written but not finished is **deleted**, with the row naming the file it removed. The file you were converting *from* is
 never touched, and a conversion that already completed keeps its output — Stop only cleans up
 interrupted work. Each running conversion has its own Stop, so starting two of them leaves both
-individually controllable. Downloads do not have a Stop yet; the API answers `409` and says so rather
-than doing nothing.
+individually controllable.
+
+### Download queue and cancelling a download
+
+Press **Start Download** as often as you like: only one yt-dlp runs at a time and the rest wait in
+the **Queue** card, between the URL card and the **Progress** card for the video that is running.
+Each waiting video has **Pause** (it keeps its place but is skipped until you press **Resume**)
+and **Cancel** (it is removed). The running video has a **Cancel** button; it asks first, then stops
+yt-dlp and deletes whatever was fetched so far. Options (format, post-processor, subtitles) are
+captured when a video is added, so changing them for the next one does not alter ones already
+waiting. The queue lives in memory: restarting the server empties it. Reloading the page is fine
+— it picks up whatever is running.
+
+Re-downloading a video you already have never deletes the old copy first. It is moved into a
+hidden `.redownload-<id>` folder inside the downloads folder, removed only if the new download
+succeeds, and put back if it fails or is cancelled (a crash is recovered at the next start).
+
+API: `GET /api/queue`, `POST /api/queue/<id>/pause`, `POST /api/queue/<id>/resume`,
+`POST /api/cancel/<id>` (works for queued, paused and running downloads as well as conversions).
 
 ### Logging (`LOGGING_ENABLED` / `LOG_LEVEL` / `LOG_DIR`)
 

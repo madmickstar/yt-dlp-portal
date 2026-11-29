@@ -112,6 +112,18 @@ def create_app() -> Flask:
     # poller, and a subprocess handle is not serialisable.
     app.job_processes: dict = {}
 
+    # Download queue: downloads run strictly one at a time, in the order they were added.
+    # download_queue holds the ids of jobs still *waiting* (queued or paused); the job that
+    # is running is app.active_download and is no longer in the list. download_specs keeps
+    # each waiting job's URL + the settings captured when it was added (so changing the
+    # options for the next video does not alter ones already queued). All of it is guarded
+    # by queue_lock; the queue lives in memory, so a server restart empties it.
+    app.download_queue: list = []
+    app.download_specs: dict = {}
+    app.active_download = None
+    app.queue_worker = None
+    app.queue_lock = threading.RLock()
+
     return app
 
 
@@ -240,6 +252,53 @@ def set_env_value(dotenv_path, key: str, value) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(text, encoding="utf-8")
     os.replace(str(tmp), str(path))
+
+
+def _json_body() -> dict:
+    """Request body as a dict; a missing/invalid/non-object body becomes {} (-> a 400, not a 500)."""
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
+_PERCENT_RE = re.compile(r"(\d{1,3}(?:\.\d+)?)\s*%")
+
+
+def _parse_percent(line: str) -> int | None:
+    """'[download]  45.3% of ...' -> 45. (The old split('.')[-1] returned the tenths digit: 3.)"""
+    match = _PERCENT_RE.search(line or "")
+    if not match:
+        return None
+    return max(0, min(100, int(float(match.group(1)))))
+
+
+def _bad_url(url: str) -> bool:
+    """A value starting with '-' would be parsed by yt-dlp as an option (e.g. --exec=...)."""
+    return url.lstrip().startswith("-")
+
+
+MAX_TRACKED_JOBS = 200
+_TERMINAL_STATES = ("completed", "failed", "cancelled")
+
+
+def _prune_jobs() -> None:
+    """Keep the in-memory job list bounded: drop the oldest *finished* jobs past the cap."""
+    tracker = app.job_tracker
+    excess = len(tracker) - MAX_TRACKED_JOBS
+    if excess <= 0:
+        return
+    for job_id in list(tracker):  # dicts keep insertion order: oldest first
+        if excess <= 0:
+            break
+        if tracker[job_id].get("status") in _TERMINAL_STATES and job_id not in app.job_processes:
+            tracker.pop(job_id, None)
+            excess -= 1
+
+
+def _download_file(url: str, dest, timeout: int = 60) -> None:
+    """Fetch *url* into *dest*. Unlike urlretrieve, a stalled server cannot hang forever:
+    *timeout* applies to the connect and to every read."""
+    with urllib.request.urlopen(url, timeout=timeout) as resp, open(dest, "wb") as out:
+        shutil.copyfileobj(resp, out)
 
 
 def _as_bool(value, default=False) -> bool:
@@ -1718,7 +1777,7 @@ def _extract_binary(download_url, extract_type, target_dir):
 
     with tempfile.TemporaryDirectory() as tmpdir:
         tmpfile = Path(tmpdir) / "download"
-        urllib.request.urlretrieve(download_url, str(tmpfile))
+        _download_file(download_url, tmpfile)
 
         extracted_bin = None
         companion_names: list[str] = []
@@ -1782,12 +1841,13 @@ def _extract_binary(download_url, extract_type, target_dir):
 @app.route("/api/update-binary", methods=["POST"])
 def api_update_binary():
     """Update yt-dlp or ffmpeg binary."""
-    data = request.json
-    binary_type = data.get("type", "").lower()
+    data = _json_body()
+    binary_type = str(data.get("type", "")).lower()
 
     if binary_type not in ("yt-dlp", "ffmpeg"):
         return jsonify({"error": "Invalid binary type"}), 400
 
+    _prune_jobs()
     job_id = str(uuid.uuid4())[:8]
     app.job_tracker[job_id] = {
         "url": f"update:{binary_type}",
@@ -1834,8 +1894,19 @@ def api_update_binary():
             else:
                 # Direct download
                 final_path = bin_dir / target_name
-                urllib.request.urlretrieve(url, str(final_path))
-                _chmod_exec(final_path)
+                # Download beside the target and swap it in only once complete, so a
+                # dropped connection cannot replace a working binary with a broken one.
+                partial = final_path.with_name(final_path.name + ".part")
+                try:
+                    _download_file(url, partial)
+                    _chmod_exec(partial)
+                    os.replace(str(partial), str(final_path))
+                finally:
+                    if partial.exists():
+                        try:
+                            partial.unlink()
+                        except OSError:
+                            pass
 
             # Update .env with new path
             env_key = "YT_DLP_PATH" if binary_type == "yt-dlp" else "FFMPEG_PATH"
@@ -1845,6 +1916,12 @@ def api_update_binary():
             app.job_tracker[job_id]["status"] = "completed"
             app.job_tracker[job_id]["message"] = f"{binary_type} updated successfully!"
 
+        except PermissionError:
+            app.job_tracker[job_id]["status"] = "failed"
+            app.job_tracker[job_id]["message"] = (
+                f"Could not replace {binary_type}: the file is in use (a download or conversion "
+                "is probably still running). Wait for it to finish and try again."
+            )
         except Exception as e:
             app.job_tracker[job_id]["status"] = "failed"
             app.job_tracker[job_id]["message"] = str(e)
@@ -1879,6 +1956,7 @@ def _expected_output_stems(output_template: str, url: str) -> list[str]:
         *js_runtime_args(settings),
         "--no-playlist",
         "--restrict-filenames",  # must mirror build_yt_dlp_cmd()
+        "--",
         url,
     ]
     try:
@@ -1941,6 +2019,291 @@ def _remove_existing_files(output_template: str, url: str, job_tracker: dict):
         job_tracker["_removed_count"] = removed
 
     return removed
+
+
+STASH_PREFIX = ".redownload-"
+
+
+def _matches_stems(entry: Path, stems: list[str]) -> bool:
+    """Same stem rule _remove_existing_files uses: exact stem, or stem + '.' (sidecars/partials)."""
+    return any(entry.stem == s or entry.name.startswith(s + ".") for s in stems)
+
+
+def _stash_existing_files(output_template: str, url: str, job_id: str) -> dict:
+    """Move this video's existing files aside instead of deleting them.
+
+    yt-dlp skips a download whose output already exists, so the old copy has to get out of
+    the way before a re-download in another format. Deleting it first meant a failed
+    download (network drop, geo-block, bad format) destroyed the only copy. Moving it into
+    a hidden ``.redownload-<job>`` folder keeps the same effect for yt-dlp - the name is
+    free - while leaving a way back: success discards the folder, failure restores it.
+    """
+    info: dict = {"stash": None, "moved": [], "stems": []}
+    stems = _expected_output_stems(output_template, url)
+    if not stems:
+        return info
+    info["stems"] = stems
+    downloads = get_downloads_dir()
+    try:
+        entries = list(downloads.iterdir())
+    except OSError:
+        return info
+    stash = downloads / f"{STASH_PREFIX}{job_id}"
+    for entry in entries:
+        if entry.name.startswith(STASH_PREFIX) or not entry.is_file():
+            continue
+        if not _matches_stems(entry, stems):
+            continue
+        try:
+            stash.mkdir(exist_ok=True)
+            os.replace(str(entry), str(stash / entry.name))
+            info["moved"].append(entry.name)
+            info["stash"] = stash
+        except OSError:
+            log.warning("job %s: could not move %s aside", job_id, entry.name)
+    return info
+
+
+def _restore_stashed_files(info: dict) -> int:
+    """Failed download: clear its leftovers, then put the original files back."""
+    stash = info.get("stash")
+    if not stash:
+        return 0
+    downloads = stash.parent
+    try:
+        for entry in list(downloads.iterdir()):
+            if entry.is_file() and not entry.name.startswith(STASH_PREFIX) and _matches_stems(
+                entry, info.get("stems", [])
+            ):
+                try:
+                    entry.unlink()  # partial output of the failed run
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    restored = 0
+    for name in info.get("moved", []):
+        try:
+            os.replace(str(stash / name), str(downloads / name))
+            restored += 1
+        except OSError:
+            log.warning("could not restore %s from %s", name, stash)
+    try:
+        stash.rmdir()
+    except OSError:
+        pass
+    return restored
+
+
+def _discard_stashed_files(info: dict) -> int:
+    """Successful download: the replaced copies are no longer wanted."""
+    stash = info.get("stash")
+    if not stash:
+        return 0
+    shutil.rmtree(str(stash), ignore_errors=True)
+    return len(info.get("moved", []))
+
+
+def recover_stashed_downloads() -> int:
+    """Startup safety net: put back files stranded by a crash/kill mid re-download."""
+    downloads = get_downloads_dir()
+    recovered = 0
+    try:
+        stashes = [d for d in downloads.iterdir() if d.is_dir() and d.name.startswith(STASH_PREFIX)]
+    except OSError:
+        return 0
+    for stash in stashes:
+        for entry in stash.iterdir():
+            target = downloads / entry.name
+            if target.exists():
+                continue  # a newer file took the name; leave the old one in the stash
+            try:
+                os.replace(str(entry), str(target))
+                recovered += 1
+            except OSError:
+                pass
+        try:
+            stash.rmdir()
+        except OSError:
+            pass
+    if recovered:
+        log.warning("recovered %d file(s) left by an interrupted re-download", recovered)
+    return recovered
+
+
+def _remove_partials(stems: list[str]) -> None:
+    """Delete whatever a cancelled download left behind (.part files, unmerged streams)."""
+    if not stems:
+        return
+    try:
+        for entry in list(get_downloads_dir().iterdir()):
+            if entry.is_file() and not entry.name.startswith(STASH_PREFIX) and _matches_stems(entry, stems):
+                try:
+                    entry.unlink()
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+
+def _run_download_job(job_id: str, url: str, settings: dict, job_tracker: dict, output_template: str):
+    """Run one queued download: move old copies aside, download, then discard or restore them."""
+    stash_info: dict = {}
+    try:
+        stash_info = _stash_existing_files(output_template, url, job_id)
+    except Exception:
+        log.exception("job %s: could not prepare re-download", job_id)
+    run_download(job_id, url, settings, job_tracker)
+    job = job_tracker.get(job_id, {})
+    status = job.get("status")
+    moved = stash_info.get("moved")
+
+    if status == "completed":
+        if moved:
+            n = _discard_stashed_files(stash_info)
+            job["removed_files"] = n
+            job["message"] = f"{job.get('message', '')} (replaced {n} existing file(s))".strip()
+            log.info("job %s: replaced %d existing file(s)", job_id, n)
+        return
+
+    if status == "cancelled" and not moved:
+        _remove_partials(stash_info.get("stems", []))  # nothing to restore, just tidy up
+    if moved:
+        n = _restore_stashed_files(stash_info)
+        job["removed_files"] = 0
+        job["message"] = f"{job.get('message', '')} - your existing file(s) were kept".strip()
+        job["log"] = (job.get("log", "") + "\n[portal] original file(s) restored").strip()
+        log.warning("job %s: %s; restored %d original file(s)", job_id, status, n)
+
+
+# ---------------------------------------------------------------------------
+# Download queue
+# ---------------------------------------------------------------------------
+# One worker thread drains app.download_queue, so only one yt-dlp runs at a time. The
+# thread starts when something is queued and exits when nothing is left to run - there is
+# no idle thread to leak.
+QUEUE_WAITING_STATES = ("queued", "paused")
+
+
+def enqueue_download(job_id: str, url: str, settings: dict) -> int:
+    """Add a job to the queue; returns how many jobs are ahead of it (0 = starts now)."""
+    with app.queue_lock:
+        ahead = len(app.download_queue) + (1 if app.active_download else 0)
+        app.download_specs[job_id] = {"url": url, "settings": settings}
+        app.download_queue.append(job_id)
+        _ensure_queue_worker()
+        return ahead
+
+
+def _ensure_queue_worker() -> None:
+    """Start the worker if it is not running. Caller holds queue_lock."""
+    worker = app.queue_worker
+    if worker is not None and worker.is_alive():
+        return
+    worker = threading.Thread(target=_queue_worker_loop, daemon=True, name="download-queue")
+    app.queue_worker = worker
+    worker.start()
+
+
+def _next_queued_job() -> str | None:
+    """First job that is ready to run (paused jobs keep their place but are skipped)."""
+    for job_id in app.download_queue:
+        job = app.job_tracker.get(job_id)
+        if job is not None and job.get("status") == "queued":
+            return job_id
+    return None
+
+
+def _queue_worker_loop() -> None:
+    while True:
+        with app.queue_lock:
+            job_id = _next_queued_job()
+            if job_id is None:
+                # Drop ids whose job vanished (e.g. /api/clear-jobs) and let the thread end.
+                app.download_queue[:] = [
+                    j for j in app.download_queue if j in app.job_tracker
+                ]
+                if app.queue_worker is threading.current_thread():
+                    app.queue_worker = None
+                return
+            app.download_queue.remove(job_id)
+            spec = app.download_specs.pop(job_id, None)
+            job = app.job_tracker[job_id]
+            job["status"] = "running"
+            job["started_at"] = time.time()
+            app.active_download = job_id
+        try:
+            if spec is not None:
+                _run_download_job(
+                    job_id, spec["url"], spec["settings"], app.job_tracker,
+                    spec["settings"]["output_template"],
+                )
+        except Exception:
+            log.exception("job %s: queue worker error", job_id)
+            job["status"] = "failed"
+            job["message"] = job.get("message") or "Internal error while downloading"
+        finally:
+            with app.queue_lock:
+                app.active_download = None
+
+
+def queue_snapshot() -> dict:
+    """What the Download page shows: the waiting list plus the current (or latest) job."""
+    with app.queue_lock:
+        waiting = []
+        for position, job_id in enumerate(app.download_queue, start=1):
+            job = app.job_tracker.get(job_id)
+            if job is None:
+                continue
+            waiting.append(
+                {
+                    "job_id": job_id,
+                    "url": job.get("url", ""),
+                    "status": job.get("status"),
+                    "position": position,
+                }
+            )
+        active_id = app.active_download
+    current = app.job_tracker.get(active_id) if active_id else None
+    if current is None:
+        # Nothing running: keep showing the most recent finished download so its result
+        # (and log) stays on screen after the queue drains.
+        for job_id in reversed(list(app.job_tracker)):
+            job = app.job_tracker.get(job_id) or {}
+            if (
+                job.get("is_download")
+                and job.get("status") in _TERMINAL_STATES
+                and job.get("cancelled_while") != "queued"
+            ):
+                active_id, current = job_id, job
+                break
+    payload = dict(current) if current else None
+    if payload is not None:
+        payload["job_id"] = active_id
+    return {"waiting": waiting, "current": payload, "busy": app.active_download is not None}
+
+
+def _cancel_download(job_id: str, job: dict) -> str:
+    """Cancel a waiting download (remove it) or the running one (stop yt-dlp)."""
+    with app.queue_lock:
+        if job.get("status") in QUEUE_WAITING_STATES:
+            if job_id in app.download_queue:
+                app.download_queue.remove(job_id)
+            app.download_specs.pop(job_id, None)
+            job["status"] = "cancelled"
+            job["cancelled_while"] = "queued"
+            job["message"] = "Removed from the queue"
+            log.info("job %s: removed from queue", job_id)
+            return "cancelled"
+        if job.get("status") not in JOB_ACTIVE_STATES:
+            return "finished"  # it completed in the instant before this request landed
+    # Running (the worker may have picked it up an instant ago): flag it and stop the child.
+    job["cancel_requested"] = True
+    for proc in list((app.job_processes.get(job_id) or {}).values()):
+        _terminate_process(proc)
+    job["status"] = "cancelled"
+    job["message"] = "Download cancelled"
+    return "cancelled"
 
 
 def save_settings(data: dict):
@@ -2225,24 +2588,42 @@ def build_yt_dlp_cmd(url: str, settings: dict) -> list[str]:
     # YouTube needs a JS runtime; pass ours only when it is runnable.
     cmd.extend(js_runtime_args(settings))
 
-    cmd.extend(["--no-playlist", "--restrict-filenames"])
-    cmd.append(url)
+    # "--" ends option parsing so a pasted value can never be read as a yt-dlp flag.
+    cmd.extend(["--no-playlist", "--restrict-filenames", "--", url])
     return cmd
 
 
 def run_download(job_id: str, url: str, settings: dict, job_tracker: dict):
-    """Background thread that runs yt-dlp and updates job status."""
+    """Run yt-dlp for one job and keep its tracker entry up to date.
+
+    The child process is published in ``app.job_processes`` so /api/cancel can stop it; a
+    cancel that lands before the process exists is honoured by the checks around Popen.
+    """
+    job = job_tracker[job_id]
+
+    def finish_cancelled():
+        job["status"] = "cancelled"
+        job["message"] = job.get("message") or "Download cancelled"
+        job["log"] = f"{job.get('log', '').rstrip()}\n[portal] {job['message']}".strip()
+        log.info("job %s: download cancelled", job_id)
+
     try:
+        if job.get("cancel_requested"):
+            finish_cancelled()
+            return
         cmd = build_yt_dlp_cmd(url, settings)
         log.info("job %s: download started", job_id)
         log.debug("job %s: command %s", job_id, " ".join(cmd))
-        job_tracker[job_id]["status"] = "running"
-        job_tracker[job_id]["progress"] = 0
-        job_tracker[job_id]["log"] = ""
+        job["status"] = "running"
+        job["progress"] = 0
+        job["log"] = ""
 
         proc = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
         )
+        app.job_processes.setdefault(job_id, {})["download"] = proc
+        if job.get("cancel_requested"):  # cancel arrived while the process was starting
+            _terminate_process(proc)
 
         log_lines = []
         while True:
@@ -2252,32 +2633,37 @@ def run_download(job_id: str, url: str, settings: dict, job_tracker: dict):
             if line:
                 stripped = line.strip()
                 log_lines.append(stripped)
-                if "%" in stripped:
-                    try:
-                        pct = int(stripped.split("%")[0].split(".")[-1])
-                        job_tracker[job_id]["progress"] = min(pct, 99)
-                    except (ValueError, IndexError):
-                        pass
-                job_tracker[job_id]["log"] = "\n".join(log_lines[-500:])
+                pct = _parse_percent(stripped)
+                if pct is not None:
+                    job["progress"] = min(pct, 99)
+                job["log"] = "\n".join(log_lines[-500:])
 
         proc.wait()
-        job_tracker[job_id]["progress"] = 100
+        if job.get("cancel_requested"):
+            finish_cancelled()
+            return
         if proc.returncode == 0:
-            job_tracker[job_id]["status"] = "completed"
-            job_tracker[job_id]["message"] = "Download completed successfully!"
+            job["progress"] = 100
+            job["status"] = "completed"
+            job["message"] = "Download completed successfully!"
             log.info("job %s: download completed", job_id)
         else:
-            job_tracker[job_id]["status"] = "failed"
-            job_tracker[job_id]["message"] = f"Exit code {proc.returncode}"
+            job["status"] = "failed"
+            job["message"] = f"Exit code {proc.returncode}"
             # The tail of yt-dlp's own output is what makes this line diagnosable;
             # the whole transcript stays in the job tracker for the UI.
-            tail = " | ".join(job_tracker[job_id].get("log", "").splitlines()[-3:])
+            tail = " | ".join(job.get("log", "").splitlines()[-3:])
             log.warning("job %s: download failed (exit %s) %s", job_id, proc.returncode, tail[:300])
 
     except Exception as e:
-        job_tracker[job_id]["status"] = "failed"
-        job_tracker[job_id]["message"] = str(e)
-        log.exception("job %s: download crashed", job_id)
+        if job.get("cancel_requested"):
+            finish_cancelled()
+        else:
+            job["status"] = "failed"
+            job["message"] = str(e)
+            log.exception("job %s: download crashed", job_id)
+    finally:
+        app.job_processes.pop(job_id, None)
 
 
 # ---------------------------------------------------------------------------
@@ -2664,16 +3050,21 @@ def api_get_settings():
 
 @app.route("/api/settings", methods=["POST"])
 def api_save_settings():
-    save_settings(request.json)
+    data = _json_body()
+    if not data:
+        return jsonify({"error": "JSON object body required"}), 400
+    save_settings(data)
     return jsonify({"ok": True})
 
 
 @app.route("/api/download", methods=["POST"])
 def api_start_download():
-    data = request.json
-    raw_url = data.get("url", "").strip()
+    data = _json_body()
+    raw_url = str(data.get("url") or "").strip()
     if not raw_url:
         return jsonify({"error": "URL is required"}), 400
+    if _bad_url(raw_url):
+        return jsonify({"error": "Invalid URL"}), 400
 
     settings = get_settings()
     missing = _missing_binary_error(
@@ -2684,35 +3075,65 @@ def api_start_download():
 
     # Drop tracking/query junk (&t=30s&si=...) unless the user turned that off.
     url = scrub_url(raw_url, settings["ignore_url_parameters"])
+    _prune_jobs()
     job_id = str(uuid.uuid4())[:8]
     app.job_tracker[job_id] = {
+        "job_id": job_id,
+        "is_download": True,
         "url": url,
         "original_url": raw_url,
-        "status": "pending",
+        "status": "queued",
         "progress": 0,
         "log": "",
         "message": "",
+        "removed_files": 0,
+        "queued_at": time.time(),
     }
 
-    # Remove any existing files matching this video so we can re-download
-    # in a different format without conflicts. The count is recorded on the job so
-    # the log/UI can explain why old copies disappeared.
-    app.job_tracker[job_id]["removed_files"] = _remove_existing_files(
-        settings["output_template"], url, app.job_tracker[job_id]
+    # The download runs when it reaches the front of the queue. Existing copies of the
+    # video are moved aside by the worker (so this request returns at once instead of
+    # waiting on yt-dlp's --simulate), deleted only once the new download succeeds and
+    # put back if it fails or is cancelled.
+    ahead = enqueue_download(job_id, url, settings)
+    log.info("job %s: queued download for %s (%d ahead)", job_id, url, ahead)
+
+    return jsonify(
+        {"job_id": job_id, "url": url, "scrubbed": url != raw_url, "ahead": ahead, "queued": ahead > 0}
     )
 
-    log.info(
-        "job %s: queued download for %s (%d existing file(s) cleared)",
-        job_id,
-        url,
-        app.job_tracker[job_id].get("removed_files", 0),
-    )
-    t = threading.Thread(
-        target=run_download, args=(job_id, url, settings, app.job_tracker), daemon=True
-    )
-    t.start()
 
-    return jsonify({"job_id": job_id, "url": url, "scrubbed": url != raw_url})
+@app.route("/api/queue")
+def api_queue():
+    return jsonify(queue_snapshot())
+
+
+@app.route("/api/queue/<job_id>/pause", methods=["POST"])
+def api_queue_pause(job_id):
+    with app.queue_lock:
+        job = app.job_tracker.get(job_id)
+        if job is None:
+            return jsonify({"error": "Job not found"}), 404
+        if job.get("status") == "paused":
+            return jsonify({"job_id": job_id, "status": "paused"})
+        if job.get("status") != "queued" or job_id not in app.download_queue:
+            return jsonify({"error": "Only a waiting download can be paused"}), 409
+        job["status"] = "paused"
+    return jsonify({"job_id": job_id, "status": "paused"})
+
+
+@app.route("/api/queue/<job_id>/resume", methods=["POST"])
+def api_queue_resume(job_id):
+    with app.queue_lock:
+        job = app.job_tracker.get(job_id)
+        if job is None:
+            return jsonify({"error": "Job not found"}), 404
+        if job.get("status") == "queued":
+            return jsonify({"job_id": job_id, "status": "queued"})
+        if job.get("status") != "paused" or job_id not in app.download_queue:
+            return jsonify({"error": "That download is not paused"}), 409
+        job["status"] = "queued"
+        _ensure_queue_worker()  # the worker may have gone idle while everything was paused
+    return jsonify({"job_id": job_id, "status": "queued"})
 
 
 @app.route("/api/job/<job_id>")
@@ -2738,8 +3159,8 @@ def api_cancel_job(job_id):
             jsonify(
                 {
                     "error": (
-                        "Downloads cannot be stopped yet - only conversions have a Stop. "
-                        "Cancel it by deleting the partial file from the Videos page once it lands."
+                        "Only downloads and conversions can be stopped; "
+                        "this kind of job has no Stop."
                     )
                 }
             ),
@@ -2753,7 +3174,7 @@ def api_cancel_job(job_id):
         "removed_files": job.get("removed_files", []),
     }
     if outcome == "finished":
-        payload["error"] = "That conversion already finished, so nothing was stopped or deleted."
+        payload["error"] = "That job already finished, so nothing was stopped or deleted."
     return jsonify(payload)
 
 
@@ -2761,9 +3182,18 @@ def api_cancel_job(job_id):
 def api_list_downloads():
     files = []
     downloads = get_downloads_dir()
-    for f in sorted(downloads.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
-        if f.is_file():
-            files.append({"name": f.name, "size": f.stat().st_size, "modified": f.stat().st_mtime})
+    try:
+        entries = list(downloads.iterdir())
+    except OSError:
+        return jsonify(files)
+    for f in entries:
+        try:
+            if f.is_file():
+                st = f.stat()
+                files.append({"name": f.name, "size": st.st_size, "modified": st.st_mtime})
+        except OSError:
+            continue  # removed or unreadable while we were listing
+    files.sort(key=lambda item: item["modified"], reverse=True)
     return jsonify(files)
 
 
@@ -2899,7 +3329,7 @@ def _resolve_output_path(directory: Path, stem: str, out_ext: str, kbps: int | N
 # with nothing left to control it. The live process is recorded per job so it can be
 # terminated on request, and whatever it had written but never finished is deleted.
 
-JOB_ACTIVE_STATES = ("pending", "running")
+JOB_ACTIVE_STATES = ("pending", "queued", "paused", "running")
 
 
 def _terminate_process(proc: subprocess.Popen) -> None:
@@ -2958,6 +3388,9 @@ def _cancel_job(job_id: str) -> tuple[dict | None, str]:
         # completed/failed/cancelled already own their outcome *and* their files.
         return job, "finished"
 
+    if job.get("is_download"):
+        return job, _cancel_download(job_id, job)
+
     if not job.get("is_convert"):
         return job, "not_cancellable"
 
@@ -2996,9 +3429,9 @@ def _cancel_job(job_id: str) -> tuple[dict | None, str]:
 @app.route("/api/convert", methods=["POST"])
 def api_convert():
     """Convert a downloaded file to a different format using ffmpeg."""
-    data = request.json
-    filename = data.get("filename", "")
-    target_format = data.get("format", "mp4").lower()
+    data = _json_body()
+    filename = str(data.get("filename") or "")
+    target_format = str(data.get("format") or "mp4").lower()
     target_bitrate = data.get("bitrate")  # Optional bitrate in kbps
 
     if not filename or not target_format:
@@ -3152,6 +3585,7 @@ def api_convert():
         encoder_label = f"{cpu_video[1]} (CPU)"
 
     # Start conversion in background thread
+    _prune_jobs()
     job_id = str(uuid.uuid4())[:8]
     app.job_tracker[job_id] = {
         "job_id": job_id,
@@ -3200,12 +3634,9 @@ def api_convert():
                         stripped = line.strip()
                         log_lines.append(stripped)
                         # Extract progress from ffmpeg
-                        if "%" in stripped:
-                            try:
-                                pct = int(stripped.split("%")[0].split(".")[-1])
-                                app.job_tracker[job_id]["progress"] = min(pct, 99)
-                            except (ValueError, IndexError):
-                                pass
+                        pct = _parse_percent(stripped)
+                        if pct is not None:
+                            app.job_tracker[job_id]["progress"] = min(pct, 99)
                         app.job_tracker[job_id]["log"] = "\n".join(log_lines[-500:])
             finally:
                 handles = app.job_processes.get(job_id) or {}
@@ -3232,7 +3663,15 @@ def api_convert():
                 log.info("job %s: conversion stopped before it could finish", job_id)
                 return
 
-            if returncode != 0 and fallback and not out_filepath.exists():
+            if returncode != 0 and fallback:
+                # A failed attempt (a GPU encoder that cannot open its device) leaves a
+                # 0-byte output behind, which used to make the retry condition false.
+                # _resolve_output_path() chose a name that did not exist, so whatever is
+                # there now is this job's own leftover and is safe to clear.
+                try:
+                    out_filepath.unlink()
+                except OSError:
+                    pass
                 # A Stop during the first attempt must not be answered by starting a
                 # second encode the user just asked to stop.
                 if app.job_tracker[job_id].get("cancel_requested"):
@@ -3275,6 +3714,12 @@ def api_convert():
             else:
                 app.job_tracker[job_id]["status"] = "failed"
                 app.job_tracker[job_id]["message"] = f"Exit code {returncode}"
+                # Do not leave a truncated/empty file in the Videos list.
+                try:
+                    if out_filepath.exists():
+                        out_filepath.unlink()
+                except OSError:
+                    pass
                 tail = " | ".join(app.job_tracker[job_id].get("log", "").splitlines()[-3:])
                 log.warning(
                     "job %s: conversion failed (exit %s) %s", job_id, returncode, tail[:300]
@@ -3324,7 +3769,11 @@ def api_hardware():
 
 @app.route("/api/clear-jobs", methods=["POST"])
 def api_clear_jobs():
-    app.job_tracker.clear()
+    # Finished jobs only: wiping a queued or running download out of the tracker would
+    # leave its worker writing to a job nobody can see.
+    for job_id, job in list(app.job_tracker.items()):
+        if job.get("status") not in JOB_ACTIVE_STATES:
+            app.job_tracker.pop(job_id, None)
     return jsonify({"ok": True})
 
 
@@ -3499,10 +3948,12 @@ def api_about():
 @app.route("/api/play", methods=["POST"])
 def api_play():
     """Get direct video URL for in-browser playback."""
-    data = request.json
-    raw_url = data.get("url", "").strip()
+    data = _json_body()
+    raw_url = str(data.get("url") or "").strip()
     if not raw_url:
         return jsonify({"error": "URL is required"}), 400
+    if _bad_url(raw_url):
+        return jsonify({"error": "Invalid URL"}), 400
 
     settings = get_settings()
     missing = _missing_binary_error(
@@ -3518,6 +3969,7 @@ def api_play():
         "url",
         *js_runtime_args(settings),
         "--no-playlist",
+        "--",
         url,
     ]
     try:
@@ -3800,6 +4252,10 @@ def main():
     # Set up before anything else so the startup lines below land in the file too,
     # and after the chdir because LOG_DIR may be relative to the project root.
     state = setup_logging(force=True)
+    try:
+        recover_stashed_downloads()
+    except Exception:
+        log.exception("could not check for interrupted re-downloads")
 
     # Diagnose the classic "my settings are ignored" cases before printing the
     # banner: wrong/missing .env file. On Windows, Notepad happily saves ".txt".

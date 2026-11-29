@@ -5,14 +5,14 @@ testing target) and **Linux** (deployment target) — they are OS-neutral and sk
 checks that only make sense on the other platform instead of failing.
 
 No third-party test framework required; each file is a standalone script.
-Current status: 8 Python suites, **707** assertions, all passing on Linux, plus
+Current status: 9 Python suites, **730** assertions, all passing on Linux, plus
 `tests/ui_check.js` (117 checks on a GPU-less host; 116 when an encoder is detected) when Node and jsdom are available.
 
 They also pass **straight out of a release archive** — no `.env`, no `bin/` binaries,
 foreign working directory — which is how they get run on a fresh install. Two suites hold
 one assertion each that exists only to prove the project's own `.env` survived, and a fresh
 checkout has none, so `test_hardware.py` reports 263 there instead of 264 and
-`test_logging.py` 88 instead of 89 — **705 out of 707** in an extract.
+`test_logging.py` 88 instead of 89 — **728 out of 730** in an extract.
 
 ## Run everything
 
@@ -23,6 +23,7 @@ python3 tests/test_node_detect.py
 python3 tests/test_hardware.py       # GPU detection + conversion commands
 python3 tests/test_logging.py        # rolling log files, levels, what gets recorded
 python3 tests/test_redownload.py      # needs network + a yt-dlp binary
+python3 tests/test_queue.py           # download queue; no network or binary needed
 python3 tests/test_update_binary.py   # needs network (downloads real binaries)
 ```
 
@@ -43,6 +44,7 @@ a failure.
 | `test_node_detect.py` | Node fallback when `NODE_PATH` is wrong, minimum-version detection, no flag emitted when nothing is runnable, the missing-Node warning About shows |
 | `test_hardware.py` (264) | GPU encoding: encoder tables self-consistent, per-family argument recipes, **every recipe option verified against `ffmpeg -h encoder=…`** so an invented flag fails loudly, `-encoders` parsing (legend rows are not encoders), auto-selection order and stale-choice fallback, cache key invalidation and background probing, `.env` round-trip of `HW_ACCEL_ENABLED`/`HW_ENCODER`, and `/api/convert` command construction with the subprocess recorded — off/on, VAAPI device ordering, container rules (no H.264 in WebM), **encoder chosen per target** (`vp9_qsv`/`vp8_vaapi` selected for a WebM job when that is all the machine has, `av1_nvenc` on an NVIDIA box, H.264 kept for MP4, and an explicit `HW_ENCODER` that cannot serve the target yielding to one that can), QSV `-low_power` offered to VP9/AV1 but withheld from H.264/HEVC and only when the build declares it, the probe budget covering every candidate at once (`HW_MAX_PROBES >= len(HW_AUTO_ORDER)`), CPU retry after a refused GPU encode, audio never receiving hardware arguments. Also covers the **build differences that broke a real Windows install**: help text scanned for declared options and accepted preset values, an older NVENC (no `p1..p7`) resolved to `-preset hq` with the doomed `p5` command provably never issued, retries only on argument complaints, deadline truncation, incremental progress callbacks. Host-independent: a stub ffmpeg stands in for "GPU works", "GPU does not" and "GPU works but this build is old", so it passes identically either way |
 | `test_logging.py` (89) | Rolling file logging: defaults really 10 MB × 6 files with the total cap stated; level parsing (unknown values fall back loudly, not silently); size/count clamping; `LOG_DIR` resolution relative/absolute/`~`/empty; an unwritable directory degrading to console instead of crashing; handlers replaced rather than stacked (double logging) and `propagate=False`; rotation producing `.1`/`.2`, stopping at `backupCount`, no file past its cap; INFO recording method+route+status+duration but never full URLs; static assets silent until debug; job queue/completion naming the encoder that ran, GPU-refusal warning, settings key names without values, restart reminders; `.env` round-trip and process-env fallback; `/api/diag` and `/api/about` saying where the logs are and whether writing them works |
+| `test_queue.py` (23) | Download queue with a stand-in yt-dlp process: only one job runs at a time and in the order added, `ahead` counts, pause/resume/cancel of waiting jobs (404/409 cases), a paused job is skipped but keeps its place, cancelling the running job stops its process and frees the worker, the worker goes idle and restarts on resume, a cancelled re-download restores the original file and removes the partial, `clear-jobs` keeps active jobs, bad input never 500s |
 | `test_redownload.py` | Re-download cleanup: yt-dlp's predicted filename must match what lands on disk under `--restrict-filenames`; sidecars cleared; derived and unrelated files preserved |
 | `GET /api/diag` (not a file) | The diagnostic is an endpoint, not a script: served build, resolved project root, which `.env` was found (or a stray `.env.txt`), host/port actually bound, drive space, asset timestamps, log location/size. `test_features.py` asserts every key it must provide, and that no `scripts/` directory ships |
 | `ui_check.js` (optional) | Drives the real page in a DOM and asserts what renders: every nav item, Settings fields holding persisted values, the hardware panel settling to an answer that names the FFmpeg under test and explains every unusable encoder, About rows, Binaries labels — including the About status lists: three binary rows whose pill is `detected=status-ok` / `not detected=status-bad` / `not usable=status-warn`, a red row naming the path it tried, the hardware verdict being green, red or an honest amber, and (this host has no GPU) the renderers fed the report a Windows box with a working card produces, asserting green rows that name the encoder in use, its device chain and the flags that were proven. This is how "About page is blank" was traced to cached assets rather than the server. Needs Node + `npm install jsdom` in `tests/`, plus a running app:
