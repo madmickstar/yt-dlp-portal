@@ -43,8 +43,14 @@ jobs:
         shell: bash
         run: |
           # test_redownload and test_update_binary need network access and are left out.
+          # Every suite runs even if an earlier one fails, so one run shows all the problems.
+          failed=""
           for t in crossplatform windows_sim node_detect hardware logging queue logs_page features; do
             echo "::group::test_$t"
-            python tests/test_$t.py
+            python tests/test_$t.py || failed="$failed test_$t"
             echo "::endgroup::"
           done
+          if [ -n "$failed" ]; then
+            echo "::error::Failed suites:$failed"
+            exit 1
+          fi
