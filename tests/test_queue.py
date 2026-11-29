@@ -186,7 +186,9 @@ r.check(
 (DL / "Keep_Me.mp4").write_text("ORIGINAL")
 k = add("keep")
 wait_for(lambda: status(k) == "running")
-time.sleep(0.4)  # let the worker stash the original and start the (fake) download
+# Cancel only once the worker has really moved the original aside. A fixed sleep let the
+# cancel land first on a slow start, so nothing was stashed and no "kept" message existed.
+wait_for(lambda: any(p.name.startswith(".redownload") for p in DL.iterdir()))
 (DL / "Keep_Me.mp4.part").write_text("partial")  # what yt-dlp would have left
 c.post(f"/api/cancel/{k['job_id']}")
 r.check(
@@ -198,9 +200,10 @@ r.check(
     and not any(p.name.startswith(".redownload") for p in DL.iterdir()),
     str(sorted(p.name for p in DL.iterdir())),
 )
+# The message is written just after the queue frees up, so wait for it rather than race it.
 r.check(
     "the job explains the original was kept",
-    "kept" in app.app.job_tracker[k["job_id"]].get("message", ""),
+    wait_for(lambda: "kept" in app.app.job_tracker[k["job_id"]].get("message", "")),
 )
 
 # --- housekeeping ---------------------------------------------------------------
