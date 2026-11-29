@@ -60,16 +60,18 @@ r.check(
 )
 
 # --- 3. ffprobe discovery ---------------------------------------------------
+# Windows builds carry .exe, and the app looks for ffprobe.exe beside ffmpeg.exe.
+_exe = ".exe" if os.name == "nt" else ""
 tmpbin = scratch_dir()
-(tmpbin / "ffmpeg").write_text("x")
-(tmpbin / "ffprobe").write_text("y")  # static builds ship the pair together
-p2 = app._ffprobe_path(str(tmpbin / "ffmpeg"))
-r.check("ffprobe sibling wins when present", p2 == str(tmpbin / "ffprobe"), p2)
+(tmpbin / f"ffmpeg{_exe}").write_text("x")
+(tmpbin / f"ffprobe{_exe}").write_text("y")  # static builds ship the pair together
+p2 = app._ffprobe_path(str(tmpbin / f"ffmpeg{_exe}"))
+r.check("ffprobe sibling wins when present", p2 == str(tmpbin / f"ffprobe{_exe}"), p2)
 
 # With no sibling, ffprobe must come from PATH (or be reported as unavailable).
 tmponly = scratch_dir()
-(tmponly / "ffmpeg").write_text("x")
-p3 = app._ffprobe_path(str(tmponly / "ffmpeg"))
+(tmponly / f"ffmpeg{_exe}").write_text("x")
+p3 = app._ffprobe_path(str(tmponly / f"ffmpeg{_exe}"))
 system_ffprobe = shutil.which("ffprobe")
 if system_ffprobe:
     r.check("ffprobe falls back to PATH", p3 == system_ffprobe, p3)
@@ -330,7 +332,10 @@ else:
 cwd_now = os.getcwd()
 os.chdir(str(FOREIGN_CWD))
 try:
-    expected_bin = str(BIN_DIR / "yt-dlp" if os.name != "nt" else BIN_DIR / "yt-dlp.exe")
+    # On Windows a missing ".exe" is filled in only when that file exists. A fresh checkout
+    # has nothing in bin/, and then the documented fallback is the project-root path as typed.
+    _bin_exe = BIN_DIR / "yt-dlp.exe"
+    expected_bin = str(_bin_exe if os.name == "nt" and _bin_exe.is_file() else BIN_DIR / "yt-dlp")
     r1 = app._binary_path("bin/yt-dlp")
     r.check("relative bin/ resolves from project root, not CWD", r1 == expected_bin, r1)
     # The same setting must resolve identically when the CWD *is* the project root:
