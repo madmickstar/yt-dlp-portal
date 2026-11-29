@@ -1,3 +1,11 @@
+<p align="center"><img src="src/yt_dlp_portal/static/img/banner.svg" alt="yt-dlp Portal" width="100%"></p>
+
+<p align="center">
+  <a href="https://github.com/madmickstar/yt-dlp-portal/actions/workflows/ci.yml"><img src="https://github.com/madmickstar/yt-dlp-portal/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <img src="https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue?logo=python&logoColor=white" alt="Python 3.10 to 3.13">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
+</p>
+
 # yt-dlp Portal
 
 A browser-based frontend for [yt-dlp](https://github.com/yt-dlp/yt-dlp): download, convert and
