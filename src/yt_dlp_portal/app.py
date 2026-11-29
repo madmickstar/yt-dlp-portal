@@ -1,5 +1,6 @@
 """yt-dlp Portal — Flask application."""
 
+import collections
 import json
 import logging
 import os
@@ -2777,6 +2778,55 @@ def log_config() -> dict:
     }
 
 
+# In-memory copy of recent log records, always on - independent of LOGGING_ENABLED - so
+# the Logs page has something to show even when file logging was never switched on.
+LOG_BUFFER_SIZE = 2000
+LOG_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+LOG_LEVEL_NUMBERS = {"debug": 10, "info": 20, "warning": 30, "error": 40, "critical": 50}
+LOG_TAIL_BYTES = 1024 * 1024  # how much of a log file the Logs page reads from the end
+LOG_VIEW_DEFAULT_LINES = 500
+LOG_VIEW_MAX_LINES = 2000
+_LOG_LINE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (\w+)\s+(\S+): (.*)$")
+
+
+class _RingBufferHandler(logging.Handler):
+    """Keeps the last N records as plain dicts for GET /api/logs."""
+
+    def __init__(self, capacity: int):
+        super().__init__()
+        self.name = "portal-memory"
+        self.entries: collections.deque = collections.deque(maxlen=capacity)
+        self._seq = 0
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            message = record.getMessage()
+            if record.exc_info:
+                message += "\n" + logging.Formatter().formatException(record.exc_info)
+            self._seq += 1  # emit() runs under the handler lock
+            self.entries.append(
+                {
+                    "seq": self._seq,
+                    "time": time.strftime(LOG_TIME_FORMAT, time.localtime(record.created)),
+                    "level": record.levelname.lower(),
+                    "logger": record.name,
+                    "message": message,
+                }
+            )
+        except Exception:  # a logging handler must never take the app down
+            self.handleError(record)
+
+    def snapshot(self) -> list[dict]:
+        self.acquire()
+        try:
+            return list(self.entries)
+        finally:
+            self.release()
+
+
+_LOG_BUFFER = _RingBufferHandler(LOG_BUFFER_SIZE)
+
+
 def _build_file_handler(path: Path, max_bytes: int, backup_count: int) -> logging.Handler | None:
     """A rotating file handler, or None when the file cannot be written.
 
@@ -2824,6 +2874,9 @@ def setup_logging(force: bool = False) -> dict:
         console.name = "portal-console"
         console.setFormatter(formatter)
         log.addHandler(console)
+
+    if _LOG_BUFFER not in log.handlers:
+        log.addHandler(_LOG_BUFFER)
 
     file_path = Path(config["file"])
     file_handler = None
@@ -2925,7 +2978,9 @@ def _log_request(response):
     rule = request.url_rule.rule if request.url_rule else request.path
     # Static assets are requested on every page load; logging them at INFO would
     # bury the operations anyone actually reads back through.
-    quiet = request.path.startswith("/static/")
+    # The Logs page polls /api/logs every few seconds; logging that would make the
+    # viewer fill the very log it is showing.
+    quiet = request.path.startswith("/static/") or request.path == "/api/logs"
     level = logging.DEBUG if quiet else logging.INFO
     log.log(level, "%s %s -> %s (%.0f ms)", request.method, rule, response.status_code, elapsed_ms)
     if log.isEnabledFor(logging.DEBUG) and not quiet:
@@ -3941,6 +3996,102 @@ def api_about():
             "network": network_summary(),
             "env_file_found": ENV_PATH.is_file(),
             "generated_at": datetime.now().isoformat(timespec="seconds"),
+        }
+    )
+
+
+def _parse_log_file(path: Path) -> list[dict]:
+    """Read the tail of a log file back into entries (continuation lines such as
+    tracebacks are folded into the entry above them)."""
+    size = path.stat().st_size
+    with open(path, "rb") as fh:
+        if size > LOG_TAIL_BYTES:
+            fh.seek(size - LOG_TAIL_BYTES)
+            fh.readline()  # the first line is probably cut in half
+        text = fh.read().decode("utf-8", errors="replace")
+    entries: list[dict] = []
+    for line in text.splitlines():
+        m = _LOG_LINE_RE.match(line)
+        if m:
+            entries.append(
+                {
+                    "seq": len(entries) + 1,
+                    "time": m.group(1),
+                    "level": m.group(2).lower(),
+                    "logger": m.group(3),
+                    "message": m.group(4),
+                }
+            )
+        elif entries:
+            entries[-1]["message"] += "\n" + line
+    return entries
+
+
+@app.route("/api/logs")
+def api_logs():
+    """Recent log lines for the Logs page.
+
+    ?source=memory (default): this run, from the in-memory buffer - works even with
+    file logging off.  ?source=file[&file=portal.log.1]: the log file on disk, which
+    also holds earlier runs.  Filters: ?level=info (that level and above), ?q=text,
+    ?limit=N (newest N matches, shown oldest first).
+    """
+    source = request.args.get("source", "memory")
+    if source not in ("memory", "file"):
+        return jsonify({"error": "source must be 'memory' or 'file'"}), 400
+    level = request.args.get("level", "debug").lower()
+    if level not in LOG_LEVEL_NUMBERS:
+        return jsonify({"error": "unknown level"}), 400
+    minimum = LOG_LEVEL_NUMBERS[level]
+    needle = request.args.get("q", "").strip().lower()
+    try:
+        limit = int(request.args.get("limit", LOG_VIEW_DEFAULT_LINES))
+    except ValueError:
+        return jsonify({"error": "limit must be a number"}), 400
+    limit = min(max(limit, 1), LOG_VIEW_MAX_LINES)
+
+    ensure_logging()
+    summary = logging_summary()
+    file_name = LOG_FILE_NAME
+    note = ""
+    entries: list[dict] = []
+
+    if source == "memory":
+        entries = _LOG_BUFFER.snapshot()
+    else:
+        file_name = request.args.get("file", LOG_FILE_NAME)
+        # Only names that really sit in the log folder are accepted - never a path.
+        if file_name != LOG_FILE_NAME and file_name not in summary["files"]:
+            return jsonify({"error": "unknown log file"}), 400
+        target = Path(summary["dir"] or "") / file_name
+        try:
+            if target.is_file():
+                entries = _parse_log_file(target)
+            elif not summary["enabled"]:
+                note = "File logging is off. Enable it under Settings > Logging (needs a restart)."
+            else:
+                note = "No log file yet - nothing has been written."
+        except OSError as exc:
+            note = f"Could not read {file_name}: {exc}"
+
+    entries = [e for e in entries if LOG_LEVEL_NUMBERS.get(e["level"], 0) >= minimum]
+    if needle:
+        entries = [
+            e for e in entries if needle in e["message"].lower() or needle in e["logger"].lower()
+        ]
+    matched = len(entries)
+    return jsonify(
+        {
+            "source": source,
+            "file": file_name if source == "file" else None,
+            "entries": entries[-limit:],
+            "matched": matched,
+            "returned": min(matched, limit),
+            "buffer_capacity": LOG_BUFFER_SIZE,
+            "level_setting": summary["level"],
+            "file_logging_enabled": summary["enabled"],
+            "files": summary["files"],
+            "note": note,
         }
     )
 

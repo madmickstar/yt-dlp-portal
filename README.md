@@ -254,6 +254,11 @@ caps, so "where are the logs?" is answerable from another machine. Changing any 
 these keys needs a **restart** — handlers are wired up once at startup, like
 `HOST`/`PORT`.
 
+**Reading the log in the browser.** The **Logs** page (sidebar) shows the current run's log
+live - it keeps the last 2000 lines in memory even with `LOGGING_ENABLED=false` - and, when
+file logging is on, can also open `portal.log` and its rotated copies. The same data is
+available as JSON at `GET /api/logs` (`source`, `file`, `level`, `q`, `limit`).
+
 ### Network Access (`HOST` / `PORT`)
 
 | Variable | Default | Description |

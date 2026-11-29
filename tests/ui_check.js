@@ -83,8 +83,8 @@ async function click(page) {
     process.exit(0);
   }
 
-  // Five menus since 0.6.4: the Binaries menu is gone and its verdicts render on About.
-  const pages = ["download", "videos", "audio", "settings", "about"];
+  // Six menus since 0.7.0 (Logs added); the Binaries menu is gone since 0.6.4 and its verdicts render on About.
+  const pages = ["download", "videos", "audio", "settings", "about", "logs"];
   for (const page of pages) {
     check(`nav item "${page}" exists`, await click(page));
     const section = el(`page-${page}`);

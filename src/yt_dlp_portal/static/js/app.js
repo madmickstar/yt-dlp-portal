@@ -52,6 +52,7 @@ function setSidebarOpen(open) {
 })();
 
 function navigateTo(page) {
+  if (page !== 'logs') stopLogsTimer();
   // Nav items
   $$('.nav-item').forEach((n) => n.classList.toggle('active', n.dataset.page === page));
   // Pages
@@ -65,6 +66,7 @@ function navigateTo(page) {
   if (page === 'audio') loadAudioFiles();
   if (page === 'settings') { loadSettingsForm(); loadStorage(); loadNetworkStatus(); loadHardware(); }
   if (page === 'about') loadAbout();
+  if (page === 'logs') openLogsPage();
 }
 
 /* ── Settings ──────────────────────────────────────────────── */
@@ -2273,3 +2275,167 @@ window.addEventListener('DOMContentLoaded', () => {
   loadVersion();
   loadSettings().then(syncPageControlsFromSettings);
 });
+
+/* ── Logs page ─────────────────────────────────────────────── */
+/* "This run" reads the in-memory buffer (works with file logging off); "Log file" reads
+   portal.log or one of its rotated copies, which also holds earlier runs. The page polls
+   only while it is the visible page and the tab is in front, and keeps the view pinned to
+   the newest line only if you were already at the bottom - scrolling up to read something
+   is never yanked away. */
+const logsState = { timer: null, busy: false, lines: [], searchTimer: null };
+
+function logsPageVisible() {
+  const section = document.getElementById('page-logs');
+  return !!section && section.classList.contains('active');
+}
+
+function stopLogsTimer() {
+  if (logsState.timer) {
+    clearInterval(logsState.timer);
+    logsState.timer = null;
+  }
+}
+
+function startLogsTimer() {
+  stopLogsTimer();
+  const auto = document.getElementById('logs-auto');
+  if (!auto || !auto.checked) return;
+  logsState.timer = setInterval(() => {
+    if (!logsPageVisible()) { stopLogsTimer(); return; }
+    if (document.hidden) return;
+    loadLogs();
+  }, 3000);
+}
+
+function openLogsPage() {
+  loadLogs().then(startLogsTimer);
+}
+
+function logsQuery() {
+  const params = new URLSearchParams();
+  const source = document.getElementById('logs-source').value;
+  params.set('source', source);
+  if (source === 'file') {
+    const file = document.getElementById('logs-file').value;
+    if (file) params.set('file', file);
+  }
+  params.set('level', document.getElementById('logs-level').value);
+  const q = document.getElementById('logs-search').value.trim();
+  if (q) params.set('q', q);
+  return params.toString();
+}
+
+function renderLogFileChoices(files, current) {
+  const select = document.getElementById('logs-file');
+  const names = (files && files.length) ? files : ['portal.log'];
+  if (select.dataset.names === names.join('|')) return;
+  select.dataset.names = names.join('|');
+  select.innerHTML = names.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
+  if (current && names.includes(current)) select.value = current;
+}
+
+function renderLogs(data) {
+  const view = document.getElementById('logs-view');
+  const atBottom = view.scrollHeight - view.scrollTop - view.clientHeight < 40;
+  logsState.lines = data.entries;
+  if (!data.entries.length) {
+    view.innerHTML = `<p class="empty-state">${escapeHtml(data.note || 'No log lines match.')}</p>`;
+  } else {
+    view.innerHTML = data.entries.map((e) => (
+      `<div class="log-line log-${escapeHtml(e.level)}">`
+      + `<span class="log-time">${escapeHtml(e.time)}</span>`
+      + `<span class="log-level">${escapeHtml(e.level)}</span>`
+      + `<span class="log-name">${escapeHtml(e.logger.replace(/^yt_dlp_portal\.?/, '') || 'portal')}</span>`
+      + `<span class="log-msg">${escapeHtml(e.message)}</span>`
+      + `</div>`
+    )).join('');
+  }
+  if (atBottom) view.scrollTop = view.scrollHeight;
+
+  const shown = data.returned;
+  let status = data.matched > shown
+    ? `Showing the newest ${shown} of ${data.matched} matching lines.`
+    : `${shown} line${shown === 1 ? '' : 's'}.`;
+  if (data.source === 'memory') {
+    status += ` Keeps the last ${data.buffer_capacity} lines since the portal started, at level ${data.level_setting}.`;
+    if (!data.file_logging_enabled) {
+      status += ' File logging is off, so these are lost on restart (Settings \u2192 Logging).';
+    }
+  } else if (data.note) {
+    status = data.note;
+  }
+  document.getElementById('logs-status').textContent = status;
+}
+
+async function loadLogs() {
+  if (logsState.busy) return;
+  logsState.busy = true;
+  const status = document.getElementById('logs-status');
+  try {
+    renderLogFileChoices(logsState.fileNames, document.getElementById('logs-file').value);
+    const res = await fetch(`/api/logs?${logsQuery()}`);
+    if (!res.ok) {
+      let msg = `server returned HTTP ${res.status}`;
+      try { msg = (await res.json()).error || msg; } catch (e) { /* keep the status text */ }
+      throw new Error(msg);
+    }
+    const data = await res.json();
+    logsState.fileNames = data.files;
+    renderLogFileChoices(data.files, document.getElementById('logs-file').value);
+    renderLogs(data);
+  } catch (err) {
+    status.textContent = `Could not load logs: ${err.message}`;
+  } finally {
+    logsState.busy = false;
+  }
+}
+
+function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+  // Plain http on a LAN address is not a secure context, so the async API is missing.
+  return new Promise((resolve, reject) => {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy') ? resolve() : reject(new Error('copy blocked')); }
+    catch (e) { reject(e); }
+    finally { document.body.removeChild(ta); }
+  });
+}
+
+(() => {
+  const source = document.getElementById('logs-source');
+  if (!source) return;
+  const reload = () => { loadLogs(); };
+  source.addEventListener('change', () => {
+    document.getElementById('logs-file-field').hidden = source.value !== 'file';
+    reload();
+  });
+  document.getElementById('logs-file').addEventListener('change', reload);
+  document.getElementById('logs-level').addEventListener('change', reload);
+  document.getElementById('logs-search').addEventListener('input', () => {
+    clearTimeout(logsState.searchTimer);
+    logsState.searchTimer = setTimeout(reload, 300);
+  });
+  document.getElementById('logs-auto').addEventListener('change', startLogsTimer);
+  document.getElementById('logs-wrap').addEventListener('change', (e) => {
+    document.getElementById('logs-view').classList.toggle('wrap', e.target.checked);
+  });
+  document.getElementById('logs-refresh').addEventListener('click', reload);
+  document.getElementById('logs-copy').addEventListener('click', async () => {
+    const btn = document.getElementById('logs-copy');
+    const text = logsState.lines
+      .map((e) => `${e.time} ${e.level.toUpperCase().padEnd(7)} ${e.logger}: ${e.message}`)
+      .join('\n');
+    try {
+      await copyText(text);
+      btn.textContent = 'Copied';
+    } catch (err) {
+      btn.textContent = 'Copy failed';
+    }
+    setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
+  });
+})();

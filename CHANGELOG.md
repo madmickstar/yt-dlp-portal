@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Versioning Scheme:** `x.y.z` — **x** breaking API/UI changes · **y** new features (backward compatible) · **z** bug fixes only.
 
+## [0.7.0] - 2026-11-29
+
+### Added
+- **Logs page.** A new **Logs** menu (between Audio and About) shows the portal's own log in the browser, no shell or log file needed. **Source** switches between *This run (live)* and *Log file on disk* (`portal.log` plus its rotated copies, so earlier runs are readable too). Filter by **Level** (all / info+ / warnings+ / errors) and by free-text **Search**; **Auto-refresh** polls every 3 s while the page is open and the tab is in front, and only follows new lines if you were already at the bottom. **Wrap long lines** and **Copy** (works on plain-http LAN addresses too) are there for sharing a trace. Errors and warnings are colour-coded; tracebacks stay attached to their entry.
+- **In-memory log buffer.** The last 2000 records of the current run are always kept in memory, independent of `LOGGING_ENABLED`, so the page works even when file logging is off (those lines are lost on restart; the page says so). The buffer follows `LOG_LEVEL`.
+- New API: `GET /api/logs?source=memory|file&file=<name>&level=<level>&q=<text>&limit=<n>`. The `file` value must be the name of a file that actually sits in the log folder, so it cannot be used to read other paths. Reading a file looks only at its last 1 MB.
+
+### Changed
+- `GET /api/logs` is logged at DEBUG, like static assets, so the page polling it does not fill the log it is showing.
+
+### Tests
+- New `tests/test_logs_page.py` (43 checks): memory and file sources, level/search/limit filters, traceback folding, input validation and path-traversal refusals, no self-logging, and the template/JS/CSS wiring.
+- `test_logging.py`: handler count is now 3 (memory buffer + console + file). `test_features.py` / `ui_check.js`: Logs added to the page list.
+
 ## [0.6.5] - 2026-11-24
 
 ### Added

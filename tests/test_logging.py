@@ -353,8 +353,8 @@ r.check(
 )
 reconfigure()
 r.check(
-    "force replaces rather than adds",
-    len(our_handlers()) == 2,
+    "force replaces rather than adds (memory buffer + console + file)",
+    len(our_handlers()) == 3,
     str([getattr(h, "name", "") for h in our_handlers()]),
 )
 r.check(

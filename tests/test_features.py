@@ -1067,6 +1067,7 @@ _expected_pages = {
     "page-audio",
     "page-settings",
     "page-about",
+    "page-logs",
 }
 r.check(
     "every page section is a direct child of <main>",

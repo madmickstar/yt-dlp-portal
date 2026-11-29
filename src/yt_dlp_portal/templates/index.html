@@ -61,6 +61,15 @@
       </svg>
       <span>Audio</span>
     </a>
+    <a href="#" class="nav-item" data-page="logs">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+        <polyline points="14 2 14 8 20 8"/>
+        <line x1="8" y1="13" x2="16" y2="13"/>
+        <line x1="8" y1="17" x2="16" y2="17"/>
+      </svg>
+      <span>Logs</span>
+    </a>
     <a href="#" class="nav-item" data-page="about">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <circle cx="12" cy="12" r="10"/>
@@ -531,6 +540,60 @@
 
         <button type="submit" class="btn btn-primary btn-block">Save Settings</button>
       </form>
+    </div>
+  </section>
+
+  <!-- Logs Page -->
+  <section id="page-logs" class="page">
+    <header class="page-header">
+      <h1>Logs</h1>
+      <p class="page-subtitle">What the portal itself has been doing: requests, queue activity, warnings and errors.</p>
+    </header>
+
+    <div class="card">
+      <div class="logs-toolbar">
+        <div class="logs-field">
+          <label class="form-label" for="logs-source">Source</label>
+          <select id="logs-source">
+            <option value="memory">This run (live)</option>
+            <option value="file">Log file on disk</option>
+          </select>
+        </div>
+        <div class="logs-field" id="logs-file-field" hidden>
+          <label class="form-label" for="logs-file">File</label>
+          <select id="logs-file"></select>
+        </div>
+        <div class="logs-field">
+          <label class="form-label" for="logs-level">Level</label>
+          <select id="logs-level">
+            <option value="debug">All</option>
+            <option value="info">Info and above</option>
+            <option value="warning">Warnings and errors</option>
+            <option value="error">Errors only</option>
+          </select>
+        </div>
+        <div class="logs-field logs-field-grow">
+          <label class="form-label" for="logs-search">Search</label>
+          <input type="text" id="logs-search" placeholder="Filter lines, e.g. job a1b2 or failed" autocomplete="off" spellcheck="false"/>
+        </div>
+      </div>
+      <div class="logs-actions">
+        <label class="checkbox-label">
+          <input type="checkbox" id="logs-auto" checked/>
+          <span>Auto-refresh</span>
+        </label>
+        <label class="checkbox-label">
+          <input type="checkbox" id="logs-wrap" checked/>
+          <span>Wrap long lines</span>
+        </label>
+        <span class="logs-spacer"></span>
+        <button type="button" id="logs-refresh" class="btn btn-sm">Refresh</button>
+        <button type="button" id="logs-copy" class="btn btn-sm">Copy</button>
+      </div>
+      <p class="logs-status" id="logs-status">Loading&hellip;</p>
+      <div id="logs-view" class="logs-view wrap" role="log" aria-live="off" tabindex="0">
+        <p class="empty-state">Loading&hellip;</p>
+      </div>
     </div>
   </section>
 

@@ -1483,3 +1483,71 @@ input[type="text"]::placeholder { color: var(--text-muted); }
   font-size: .78rem;
   color: var(--text-muted);
 }
+
+/* ── Logs page ─────────────────────────────────────────────── */
+.logs-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  align-items: flex-end;
+}
+.logs-field { min-width: 160px; }
+.logs-field[hidden] { display: none; }
+.logs-field-grow { flex: 1 1 240px; }
+.logs-field .form-label { margin-bottom: 6px; }
+.logs-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  margin-top: 14px;
+}
+.logs-spacer { flex: 1; }
+.logs-status {
+  margin: 14px 0 8px;
+  font-size: .8rem;
+  color: var(--text-secondary);
+}
+.logs-view {
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 10px 0;
+  height: 62vh;
+  min-height: 260px;
+  overflow: auto;
+  font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+  font-size: .76rem;
+  line-height: 1.55;
+}
+.logs-view:focus { outline: none; border-color: var(--accent); }
+.log-line {
+  display: flex;
+  gap: 10px;
+  padding: 1px 14px;
+  color: var(--text-secondary);
+  white-space: pre;
+}
+.log-line:hover { background: var(--bg-tertiary); }
+.log-time { color: var(--text-muted); flex: none; }
+.log-level { flex: none; width: 5.2em; text-transform: uppercase; font-weight: 600; }
+.log-name { flex: none; color: var(--text-muted); }
+.log-msg { flex: 1 1 auto; color: var(--text-primary); }
+.logs-view.wrap .log-line { white-space: pre-wrap; }
+.logs-view.wrap .log-msg { word-break: break-word; overflow-wrap: anywhere; min-width: 0; }
+.log-debug .log-level { color: var(--text-muted); }
+.log-debug .log-msg { color: var(--text-secondary); }
+.log-info .log-level { color: var(--accent); }
+.log-warning .log-level { color: var(--warning); }
+.log-warning .log-msg { color: var(--warning); }
+.log-error .log-level, .log-critical .log-level { color: var(--error); }
+.log-error, .log-critical { background: var(--error-bg); }
+.log-error .log-msg, .log-critical .log-msg { color: var(--error); }
+
+@media (max-width: 768px) {
+  .logs-field { flex: 1 1 140px; min-width: 0; }
+  .logs-view { height: 55vh; }
+  /* On a phone the logger name costs a line of width and adds little. */
+  .log-name { display: none; }
+  .log-line { gap: 8px; padding: 1px 10px; }
+}
