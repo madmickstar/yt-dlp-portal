@@ -1340,6 +1340,15 @@ input[type="text"]::placeholder { color: var(--text-muted); }
   word-break: break-all;
 }
 
+/* Banner under the page heading; the SVG scales with the content column. */
+.about-banner {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-bottom: 18px;
+  border-radius: var(--radius, 12px);
+}
+
 /* Hero: the facts you read before anything else. */
 .about-hero { border-left: 3px solid var(--accent); }
 .license-badge {
