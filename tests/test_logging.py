@@ -552,11 +552,11 @@ try:
     conversion_log = read_log()
     r.check(
         "a queued conversion names its encoder",
-        "queued conversion LoggedSrc.mp4 -> LoggedSrc.webm" in conversion_log
+        "conversion queued - LoggedSrc.mp4 -> LoggedSrc.webm" in conversion_log
         and "libvpx-vp9" in conversion_log,
-        str([ln for ln in conversion_log.splitlines() if "queued conversion" in ln][-1:])[:1],
+        str([ln for ln in conversion_log.splitlines() if "conversion queued" in ln][-1:])[:1],
     )
-    r.check("its completion is recorded too", "converted to LoggedSrc.webm" in conversion_log, "")
+    r.check("its completion is recorded too", "converted LoggedSrc.mp4 to LoggedSrc.webm" in conversion_log, "")
     r.check(
         "a remux is reported as a remux, with no encoder claimed",
         c.post("/api/convert", json={"filename": "LoggedSrc.mp4", "format": "mkv"})

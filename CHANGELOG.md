@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Versioning Scheme:** `x.y.z` — **x** breaking API/UI changes · **y** new features (backward compatible) · **z** bug fixes only.
 
+## [0.7.1] - 2026-11-29
+
+### Changed
+- **The Logs page now shows what the portal did, not which pages were opened.** Every HTTP request line (`GET /api/... -> 200`) is logged under its own logger, `yt_dlp_portal.http`. The in-memory view never holds them, so web traffic can no longer push real events out of the 2000-line buffer. The log file still records them for troubleshooting; on the *Log file on disk* source they are hidden by default, with a **Show web requests** tick-box and a note saying how many lines are hidden.
+- **Event lines say what happened to what**, so the page reads as a history:
+  - `job a1b2: download queued - <url> (0 ahead)`, `download started - <url>`, `download completed - <url> -> <saved file>`, `download cancelled - <url>`, `download failed (exit N) - <url> | <tail of yt-dlp output>`, `removed from queue - <url>`
+  - `job a1b2: conversion queued - Video.mp4 -> Video.mp3 using <encoder>`, `converted Video.mp4 to Video.mp3 (MP3) using <encoder>`, `conversion cancelled while running - Video.mp4 -> Video.mp3 (...)`
+  - `file deleted: Video.mp4`
+- The saved file name in "download completed" is read from yt-dlp's own output (merge, audio extraction or plain destination, the last one wins); it is left out when nothing recognisable was printed.
+
+### Tests
+- `test_logs_page.py` covers the request filter (memory never holds request lines; file view hides/shows them) and the output-name parser. `test_logging.py` follows the new conversion wording.
+
 ## [0.7.0] - 2026-11-29
 
 ### Added

@@ -1,3 +1,3 @@
 """yt-dlp Portal — A browser-based frontend for yt-dlp video downloader."""
 
-__version__ = "0.7.0"
+__version__ = "0.7.1"

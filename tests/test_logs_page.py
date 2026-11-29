@@ -66,6 +66,35 @@ for _ in range(3):
 after = get(q="/api/logs")[1]["matched"]
 r.check("polling /api/logs does not log itself", before == after, f"{before} -> {after}")
 
+# ── web requests stay out of the page ─────────────────────────────────────────
+c.get("/api/version")
+http_marker = "GET /api/version"
+for h in log.handlers:
+    h.flush()
+_, d = get(q=http_marker)
+r.check("memory view never shows HTTP request lines", d["entries"] == [] and d["requests_hidden"] == 0)
+_, d = get(source="file", q=http_marker)
+r.check("file view hides request lines by default", d["entries"] == [] and d["requests_hidden"] >= 1,
+        str(d["requests_hidden"]))
+_, d = get(source="file", q=http_marker, requests="1")
+r.check("...and shows them with requests=1",
+        len(d["entries"]) >= 1 and all(e["logger"] == app.HTTP_LOGGER_NAME for e in d["entries"]))
+r.check("request lines come from the dedicated http logger", app.http_log.name == "yt_dlp_portal.http")
+
+# ── descriptive event lines ─────────────────────────────────────────────────────
+r.check("transcript: plain download", app._downloaded_name("[download] Destination: Clip_One.webm\n") == "Clip_One.webm")
+r.check("transcript: the merged file wins over the raw parts",
+        app._downloaded_name('[download] Destination: a.f137.mp4\n[download] Destination: a.f140.m4a\n'
+                             '[Merger] Merging formats into "a.mkv"\n') == "a.mkv")
+r.check("transcript: audio extraction wins", app._downloaded_name(
+    "[download] Destination: s.webm\n[ExtractAudio] Destination: s.mp3\n") == "s.mp3")
+r.check("transcript: already downloaded", app._downloaded_name(
+    "[download] Old_Clip.mp4 has already been downloaded\n") == "Old_Clip.mp4")
+r.check("transcript: Windows path is reduced to the file name",
+        app._downloaded_name("[download] Destination: C:\\Users\\me\\downloads\\Clip.mp4\n") == "Clip.mp4")
+r.check("transcript: nothing recognisable -> empty", app._downloaded_name("[info] nothing\n") == "")
+r.check("conversion label", app._convert_label({"source_file": "V.mp4", "output_file": "V.mp3"}) == "V.mp4 -> V.mp3")
+
 # ── bad input ────────────────────────────────────────────────────────────────
 r.check("unknown source -> 400", get(source="disk")[0].status_code == 400)
 r.check("unknown level -> 400", get(level="loud")[0].status_code == 400)

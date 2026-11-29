@@ -2294,7 +2294,7 @@ def _cancel_download(job_id: str, job: dict) -> str:
             job["status"] = "cancelled"
             job["cancelled_while"] = "queued"
             job["message"] = "Removed from the queue"
-            log.info("job %s: removed from queue", job_id)
+            log.info("job %s: removed from queue - %s", job_id, job.get("url", ""))
             return "cancelled"
         if job.get("status") not in JOB_ACTIVE_STATES:
             return "finished"  # it completed in the instant before this request landed
@@ -2606,14 +2606,14 @@ def run_download(job_id: str, url: str, settings: dict, job_tracker: dict):
         job["status"] = "cancelled"
         job["message"] = job.get("message") or "Download cancelled"
         job["log"] = f"{job.get('log', '').rstrip()}\n[portal] {job['message']}".strip()
-        log.info("job %s: download cancelled", job_id)
+        log.info("job %s: download cancelled - %s", job_id, url)
 
     try:
         if job.get("cancel_requested"):
             finish_cancelled()
             return
         cmd = build_yt_dlp_cmd(url, settings)
-        log.info("job %s: download started", job_id)
+        log.info("job %s: download started - %s", job_id, url)
         log.debug("job %s: command %s", job_id, " ".join(cmd))
         job["status"] = "running"
         job["progress"] = 0
@@ -2647,14 +2647,19 @@ def run_download(job_id: str, url: str, settings: dict, job_tracker: dict):
             job["progress"] = 100
             job["status"] = "completed"
             job["message"] = "Download completed successfully!"
-            log.info("job %s: download completed", job_id)
+            saved = _downloaded_name(job.get("log", ""))
+            log.info(
+                "job %s: download completed - %s%s", job_id, url, f" -> {saved}" if saved else ""
+            )
         else:
             job["status"] = "failed"
             job["message"] = f"Exit code {proc.returncode}"
             # The tail of yt-dlp's own output is what makes this line diagnosable;
             # the whole transcript stays in the job tracker for the UI.
             tail = " | ".join(job.get("log", "").splitlines()[-3:])
-            log.warning("job %s: download failed (exit %s) %s", job_id, proc.returncode, tail[:300])
+            log.warning(
+                "job %s: download failed (exit %s) - %s | %s", job_id, proc.returncode, url, tail[:300]
+            )
 
     except Exception as e:
         if job.get("cancel_requested"):
@@ -2725,6 +2730,11 @@ DEFAULT_LOG_LEVEL = "info"
 # Named after this package, so Flask's app.logger ("yt_dlp_portal.app") and every
 # module-level use land in the same place, while werkzeug keeps its own output.
 log = logging.getLogger("yt_dlp_portal")
+# Every HTTP request line (GET/POST ... -> 200) is logged under this child logger. It still
+# goes to the console and the log file for troubleshooting, but the Logs page leaves it out
+# unless asked: the page is for what the portal *did*, not which buttons were clicked.
+HTTP_LOGGER_NAME = "yt_dlp_portal.http"
+http_log = logging.getLogger(HTTP_LOGGER_NAME)
 LOGGING_STATE: dict = {}
 
 
@@ -2778,6 +2788,35 @@ def log_config() -> dict:
     }
 
 
+def _convert_label(job: dict) -> str:
+    """"Video.mp4 -> Video.mp3" for a conversion job, for log lines."""
+    return f"{job.get('source_file', '?')} -> {job.get('output_file', '?')}"
+
+
+_OUTPUT_NAME_RES = (
+    re.compile(r'^\[Merger\] Merging formats into "(.+)"\s*$'),
+    re.compile(r"^\[ExtractAudio\] Destination: (.+?)\s*$"),
+    re.compile(r"^\[download\] Destination: (.+?)\s*$"),
+    re.compile(r"^\[download\] (.+?) has already been downloaded\s*$"),
+)
+
+
+def _downloaded_name(transcript: str) -> str:
+    """Best guess at the file a finished yt-dlp run produced, from its own output.
+
+    The last line that names a destination wins, because merging or audio extraction
+    happens after the raw download and replaces its file. Empty when nothing matches.
+    """
+    found = ""
+    for line in transcript.splitlines():
+        for pattern in _OUTPUT_NAME_RES:
+            m = pattern.match(line.strip())
+            if m:
+                found = os.path.basename(m.group(1).replace("\\", "/"))
+                break
+    return found
+
+
 # In-memory copy of recent log records, always on - independent of LOGGING_ENABLED - so
 # the Logs page has something to show even when file logging was never switched on.
 LOG_BUFFER_SIZE = 2000
@@ -2799,6 +2838,8 @@ class _RingBufferHandler(logging.Handler):
         self._seq = 0
 
     def emit(self, record: logging.LogRecord) -> None:
+        if record.name == HTTP_LOGGER_NAME:
+            return  # web traffic would push real events out of the 2000-line buffer
         try:
             message = record.getMessage()
             if record.exc_info:
@@ -2982,11 +3023,13 @@ def _log_request(response):
     # viewer fill the very log it is showing.
     quiet = request.path.startswith("/static/") or request.path == "/api/logs"
     level = logging.DEBUG if quiet else logging.INFO
-    log.log(level, "%s %s -> %s (%.0f ms)", request.method, rule, response.status_code, elapsed_ms)
-    if log.isEnabledFor(logging.DEBUG) and not quiet:
+    http_log.log(
+        level, "%s %s -> %s (%.0f ms)", request.method, rule, response.status_code, elapsed_ms
+    )
+    if http_log.isEnabledFor(logging.DEBUG) and not quiet:
         # Query strings carry the URLs people paste; full detail is a debug-only
         # thing to keep on disk.
-        log.debug("           url=%s args=%s", request.url, dict(request.args))
+        http_log.debug("           url=%s args=%s", request.url, dict(request.args))
     return response
 
 
@@ -3150,7 +3193,7 @@ def api_start_download():
     # waiting on yt-dlp's --simulate), deleted only once the new download succeeds and
     # put back if it fails or is cancelled.
     ahead = enqueue_download(job_id, url, settings)
-    log.info("job %s: queued download for %s (%d ahead)", job_id, url, ahead)
+    log.info("job %s: download queued - %s (%d ahead)", job_id, url, ahead)
 
     return jsonify(
         {"job_id": job_id, "url": url, "scrubbed": url != raw_url, "ahead": ahead, "queued": ahead > 0}
@@ -3311,7 +3354,7 @@ def api_delete_download():
 
     try:
         filepath.unlink()
-        log.info("deleted %s", filename)
+        log.info("file deleted: %s", filename)
         return jsonify({"ok": True, "deleted": filename})
     except Exception as e:
         log.warning("could not delete %s: %s", filename, e)
@@ -3473,9 +3516,10 @@ def _cancel_job(job_id: str) -> tuple[dict | None, str]:
     # the log too is what lets the tray row keep explaining what the Stop actually did.
     job["log"] = f"{job.get('log', '').rstrip()}\n[portal] {job['message']}".strip()
     log.info(
-        "job %s: conversion stopped by request while %s (%d unfinished file(s) removed)",
+        "job %s: conversion cancelled while %s - %s (%d unfinished file(s) removed)",
         job_id,
         status,
+        _convert_label(job),
         len(removed),
     )
     return job, "cancelled"
@@ -3707,7 +3751,11 @@ def api_convert():
             # with no process to kill). Without this the thread would overwrite
             # status="cancelled" with "running" and encode anyway.
             if app.job_tracker[job_id].get("cancel_requested"):
-                log.info("job %s: never started \u2014 stopped while still queued", job_id)
+                log.info(
+                    "job %s: conversion never started \u2014 stopped while still queued (%s)",
+                    job_id,
+                    _convert_label(app.job_tracker[job_id]),
+                )
                 return
             app.job_tracker[job_id]["status"] = "running"
             returncode = stream(cmd)
@@ -3761,9 +3809,11 @@ def api_convert():
                 app.job_tracker[job_id]["status"] = "completed"
                 app.job_tracker[job_id]["message"] = f"Converted to {out_filename}"
                 log.info(
-                    "job %s: converted to %s using %s",
+                    "job %s: converted %s to %s (%s) using %s",
                     job_id,
+                    filename,
                     out_filename,
+                    target_format.upper(),
                     app.job_tracker[job_id].get("encoder"),
                 )
             else:
@@ -3786,7 +3836,11 @@ def api_convert():
             log.exception("job %s: conversion crashed", job_id)
 
     log.info(
-        "job %s: queued conversion %s -> %s using %s", job_id, filename, out_filename, encoder_label
+        "job %s: conversion queued - %s -> %s using %s",
+        job_id,
+        filename,
+        out_filename,
+        encoder_label,
     )
     log.debug("job %s: command %s", job_id, " ".join(cmd))
     t = threading.Thread(target=run_conversion, args=(job_id, cmd, fallback_cmd), daemon=True)
@@ -4043,6 +4097,7 @@ def api_logs():
     if level not in LOG_LEVEL_NUMBERS:
         return jsonify({"error": "unknown level"}), 400
     minimum = LOG_LEVEL_NUMBERS[level]
+    show_requests = request.args.get("requests", "").lower() in ("1", "true", "yes")
     needle = request.args.get("q", "").strip().lower()
     try:
         limit = int(request.args.get("limit", LOG_VIEW_DEFAULT_LINES))
@@ -4074,6 +4129,12 @@ def api_logs():
         except OSError as exc:
             note = f"Could not read {file_name}: {exc}"
 
+    # The log file also holds one line per HTTP request; leave those out unless asked.
+    requests_hidden = 0
+    if not show_requests:
+        before = len(entries)
+        entries = [e for e in entries if e["logger"] != HTTP_LOGGER_NAME]
+        requests_hidden = before - len(entries)
     entries = [e for e in entries if LOG_LEVEL_NUMBERS.get(e["level"], 0) >= minimum]
     if needle:
         entries = [
@@ -4087,6 +4148,7 @@ def api_logs():
             "entries": entries[-limit:],
             "matched": matched,
             "returned": min(matched, limit),
+            "requests_hidden": requests_hidden,
             "buffer_capacity": LOG_BUFFER_SIZE,
             "level_setting": summary["level"],
             "file_logging_enabled": summary["enabled"],

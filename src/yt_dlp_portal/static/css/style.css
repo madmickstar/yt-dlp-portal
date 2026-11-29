@@ -1492,7 +1492,7 @@ input[type="text"]::placeholder { color: var(--text-muted); }
   align-items: flex-end;
 }
 .logs-field { min-width: 160px; }
-.logs-field[hidden] { display: none; }
+.logs-field[hidden], .logs-actions .checkbox-label[hidden] { display: none; }
 .logs-field-grow { flex: 1 1 240px; }
 .logs-field .form-label { margin-bottom: 6px; }
 .logs-actions {

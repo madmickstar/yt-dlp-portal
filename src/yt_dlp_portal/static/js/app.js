@@ -2320,6 +2320,7 @@ function logsQuery() {
     if (file) params.set('file', file);
   }
   params.set('level', document.getElementById('logs-level').value);
+  if (source === 'file' && document.getElementById('logs-requests').checked) params.set('requests', '1');
   const q = document.getElementById('logs-search').value.trim();
   if (q) params.set('q', q);
   return params.toString();
@@ -2363,6 +2364,8 @@ function renderLogs(data) {
     }
   } else if (data.note) {
     status = data.note;
+  } else if (data.requests_hidden) {
+    status += ` ${data.requests_hidden} web request line${data.requests_hidden === 1 ? '' : 's'} hidden (tick "Show web requests" to see them).`;
   }
   document.getElementById('logs-status').textContent = status;
 }
@@ -2412,10 +2415,12 @@ function copyText(text) {
   const reload = () => { loadLogs(); };
   source.addEventListener('change', () => {
     document.getElementById('logs-file-field').hidden = source.value !== 'file';
+    document.getElementById('logs-requests-label').hidden = source.value !== 'file';
     reload();
   });
   document.getElementById('logs-file').addEventListener('change', reload);
   document.getElementById('logs-level').addEventListener('change', reload);
+  document.getElementById('logs-requests').addEventListener('change', reload);
   document.getElementById('logs-search').addEventListener('input', () => {
     clearTimeout(logsState.searchTimer);
     logsState.searchTimer = setTimeout(reload, 300);
