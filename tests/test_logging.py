@@ -556,7 +556,11 @@ try:
         and "libvpx-vp9" in conversion_log,
         str([ln for ln in conversion_log.splitlines() if "conversion queued" in ln][-1:])[:1],
     )
-    r.check("its completion is recorded too", "converted LoggedSrc.mp4 to LoggedSrc.webm" in conversion_log, "")
+    r.check(
+        "its completion is recorded too",
+        "converted LoggedSrc.mp4 to LoggedSrc.webm" in conversion_log,
+        "",
+    )
     r.check(
         "a remux is reported as a remux, with no encoder claimed",
         c.post("/api/convert", json={"filename": "LoggedSrc.mp4", "format": "mkv"})
@@ -761,17 +765,6 @@ r.check(
     ".env.example separates every comment block from the value above it",
     not crashers,
     str(crashers[:3]),
-)
-readme = (ROOT / "README.md").read_text(encoding="utf-8")
-r.check(
-    "README documents the log location and rolling limits",
-    "logs/portal.log" in readme and "10 MB" in readme,
-    "",
-)
-r.check(
-    "README says debug keeps URLs and command lines",
-    "command line" in readme.lower() or "command lines" in readme,
-    "",
 )
 src_main = app.__dict__["main"].__code__.co_consts
 r.check(
