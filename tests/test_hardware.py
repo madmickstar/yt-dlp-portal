@@ -1483,8 +1483,7 @@ try:
     app._hardware_probe_worker(_gen_key, _gen_settings, 7)
     r.check(
         "the run that owns the generation publishes its results",
-        app._HW_CACHE["status"] == "ready"
-        and app._HW_CACHE["data"]["available"] == ["h264_nvenc"],
+        app._HW_CACHE["status"] == "ready" and app._HW_CACHE["data"]["available"] == ["h264_nvenc"],
         f"{app._HW_CACHE['status']}/{app._HW_CACHE['data']['available']}",
     )
 finally:
@@ -2019,8 +2018,7 @@ r.check(
 )
 r.check(
     "Settings' Re-detect is the only client that asks for a fresh probe",
-    re.search(r"hw-redetect[\s\S]{0,600}\?refresh=1", js) is not None
-    or "loadHardware(true)" in js,
+    re.search(r"hw-redetect[\s\S]{0,600}\?refresh=1", js) is not None or "loadHardware(true)" in js,
     [ln.strip() for ln in js.splitlines() if "refresh=1" in ln][:1],
 )
 r.check(

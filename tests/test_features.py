@@ -438,7 +438,7 @@ if os.name == "nt":
 else:
     _stub_bin = _stub_dir / "slow-ffmpeg"
     _stub_bin.write_text(
-        f"#!/bin/sh\nexec {json.dumps(sys.executable)} {json.dumps(str(_stub_script))} \"$@\"\n",
+        f'#!/bin/sh\nexec {json.dumps(sys.executable)} {json.dumps(str(_stub_script))} "$@"\n',
         encoding="utf-8",
     )
     app._chmod_exec(_stub_bin)
@@ -459,7 +459,11 @@ try:
     while job_now.get("status") != "running" and time.time() < _deadline:
         time.sleep(0.2)
         job_now = c.get(f"/api/job/{stop_job}").get_json()
-    r.check("conversion job is running", job_now.get("status") == "running", f"{str(started)[:120]} -> {str(job_now)[:80]}")
+    r.check(
+        "conversion job is running",
+        job_now.get("status") == "running",
+        f"{str(started)[:120]} -> {str(job_now)[:80]}",
+    )
 
     # The partial output has to be there before Stop means anything.
     _deadline = time.time() + 25
@@ -469,28 +473,60 @@ try:
 
     stopped = c.post(f"/api/cancel/{stop_job}")
     body = stopped.get_json()
-    r.check("Stop answers 200 with a cancelled outcome", stopped.status_code == 200 and body.get("outcome") == "cancelled", str(body)[:140])
-    r.check("Stop names the file it deleted", body.get("removed_files") == [stop_out.name], str(body.get("removed_files")))
+    r.check(
+        "Stop answers 200 with a cancelled outcome",
+        stopped.status_code == 200 and body.get("outcome") == "cancelled",
+        str(body)[:140],
+    )
+    r.check(
+        "Stop names the file it deleted",
+        body.get("removed_files") == [stop_out.name],
+        str(body.get("removed_files")),
+    )
     r.check("unfinished output is gone after Stop", not stop_out.exists())
     r.check("the converted-from file survives Stop", _stop_src.is_file())
 
     job_after = c.get(f"/api/job/{stop_job}").get_json()
-    r.check("job reports cancelled", job_after.get("status") == "cancelled", str(job_after.get("status")))
-    r.check("cancel message explains the cleanup", "deleted" in (job_after.get("message") or ""), str(job_after.get("message"))[:90])
-    r.check("no live process handle left behind", stop_job not in app.app.job_processes, str(list(app.app.job_processes)))
+    r.check(
+        "job reports cancelled",
+        job_after.get("status") == "cancelled",
+        str(job_after.get("status")),
+    )
+    r.check(
+        "cancel message explains the cleanup",
+        "deleted" in (job_after.get("message") or ""),
+        str(job_after.get("message"))[:90],
+    )
+    r.check(
+        "no live process handle left behind",
+        stop_job not in app.app.job_processes,
+        str(list(app.app.job_processes)),
+    )
 
     # The worker thread must not resurrect the job it was told to abandon.
     time.sleep(2)
     job_later = c.get(f"/api/job/{stop_job}").get_json()
-    r.check("cancelled job does not flip back to completed", job_later.get("status") == "cancelled", str(job_later.get("status")))
+    r.check(
+        "cancelled job does not flip back to completed",
+        job_later.get("status") == "cancelled",
+        str(job_later.get("status")),
+    )
 
     # Idempotent: a second Stop reports the same verdict and deletes nothing further.
     again = c.post(f"/api/cancel/{stop_job}")
     r.check("second Stop is not an error", again.status_code == 200, str(again.status_code))
-    r.check("second Stop reports it already ended", again.get_json().get("outcome") == "finished", str(again.get_json())[:100])
+    r.check(
+        "second Stop reports it already ended",
+        again.get_json().get("outcome") == "finished",
+        str(again.get_json())[:100],
+    )
 
     missing = c.post("/api/cancel/zznotajob")
-    r.check("unknown job gives 404 rather than pretending to stop", missing.status_code == 404, str(missing.status_code))
+    r.check(
+        "unknown job gives 404 rather than pretending to stop",
+        missing.status_code == 404,
+        str(missing.status_code),
+    )
 
     # A finished conversion keeps its file - Stop is for interrupted work only.
     kept = _stop_dl / "AlreadyDone.mp4"
@@ -504,7 +540,9 @@ try:
     kept_resp = c.post("/api/cancel/keepme1")
     r.check(
         "a completed job's output is left alone",
-        kept_resp.status_code == 200 and kept.is_file() and kept_resp.get_json().get("removed_files") == [],
+        kept_resp.status_code == 200
+        and kept.is_file()
+        and kept_resp.get_json().get("removed_files") == [],
         str(kept_resp.get_json())[:120],
     )
 
@@ -531,7 +569,9 @@ try:
     esc = c.post("/api/cancel/escjob")
     r.check(
         "Stop cannot delete outside downloads/",
-        esc.status_code == 200 and esc.get_json().get("removed_files") == [] and escape_target.is_file(),
+        esc.status_code == 200
+        and esc.get_json().get("removed_files") == []
+        and escape_target.is_file(),
         str(esc.get_json())[:120],
     )
 finally:
@@ -1129,7 +1169,10 @@ r.check(
 # Since the queue (0.6.5) the log is only ever written from the server's snapshot of the
 # current job, so a click or a page switch cannot blank it; 'Starting…' is just the
 # placeholder for a job that has produced no output yet.
-r.check("js: log written only from the queue snapshot", js.count("|| 'Starting…'") == 1 and js.count("textContent = 'Starting…'") == 0)
+r.check(
+    "js: log written only from the queue snapshot",
+    js.count("|| 'Starting…'") == 1 and js.count("textContent = 'Starting…'") == 0,
+)
 r.check("css: log area preserves newlines", "white-space: pre-wrap" in css)
 r.check("js: About page renders binding rows", "Serving now" in js and "Configured bind" in js)
 r.check(
@@ -1250,10 +1293,7 @@ r.check(
     "template: the tray is not duplicated on the Download page",
     _tpl_dl is not None and 'id="conversion-tray"' not in _tpl_dl.group(0),
 )
-r.check(
-    "js: Stop posts to /api/cancel",
-    "/api/cancel/" in js and "stopConversion" in js,
-)
+r.check("js: Stop posts to /api/cancel", "/api/cancel/" in js and "stopConversion" in js)
 r.check(
     "js: the tray row is created when the job starts, not after a popup is closed",
     _re.search(r"function showConversionProgress[\s\S]{0,900}?addTrayRow\(job\)", js) is not None,
@@ -1278,7 +1318,8 @@ r.check(
 )
 r.check(
     "js: updateTrayRow relabels that same control Close once the job is finished",
-    _re.search(r"function updateTrayRow\([\s\S]{0,1400}?active \? 'Stop' : 'Close'", js) is not None,
+    _re.search(r"function updateTrayRow\([\s\S]{0,1400}?active \? 'Stop' : 'Close'", js)
+    is not None,
     "updateTrayRow does not switch Stop/Close",
 )
 r.check(
@@ -1291,10 +1332,7 @@ r.check(
     is not None,
     "handler does not route Stop/Close on job state",
 )
-r.check(
-    "js: no second dismiss button survives beside it",
-    "conversion-dismiss" not in js,
-)
+r.check("js: no second dismiss button survives beside it", "conversion-dismiss" not in js)
 _dismiss = _re.search(r"function dismissConversion\([\s\S]{0,320}", js)
 r.check(
     "js: Close retires a finished row without orphaning the registry entry",
@@ -1312,10 +1350,7 @@ r.check(
     "js: a finished row waits for its Close instead of self-retiring",
     "setTimeout(() => dismissConversion(job)" not in js,
 )
-r.check(
-    "js: cancelled is a recognised job state",
-    "'cancelled'" in js and "pending" in js,
-)
+r.check("js: cancelled is a recognised job state", "'cancelled'" in js and "pending" in js)
 r.check(
     "css: tray, Stop button and scrollable log are all styled",
     ".conversion-tray" in css

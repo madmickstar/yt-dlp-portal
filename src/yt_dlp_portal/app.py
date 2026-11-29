@@ -2073,8 +2073,10 @@ def _restore_stashed_files(info: dict) -> int:
     downloads = stash.parent
     try:
         for entry in list(downloads.iterdir()):
-            if entry.is_file() and not entry.name.startswith(STASH_PREFIX) and _matches_stems(
-                entry, info.get("stems", [])
+            if (
+                entry.is_file()
+                and not entry.name.startswith(STASH_PREFIX)
+                and _matches_stems(entry, info.get("stems", []))
             ):
                 try:
                     entry.unlink()  # partial output of the failed run
@@ -2138,7 +2140,11 @@ def _remove_partials(stems: list[str]) -> None:
         return
     try:
         for entry in list(get_downloads_dir().iterdir()):
-            if entry.is_file() and not entry.name.startswith(STASH_PREFIX) and _matches_stems(entry, stems):
+            if (
+                entry.is_file()
+                and not entry.name.startswith(STASH_PREFIX)
+                and _matches_stems(entry, stems)
+            ):
                 try:
                     entry.unlink()
                 except OSError:
@@ -2147,7 +2153,9 @@ def _remove_partials(stems: list[str]) -> None:
         pass
 
 
-def _run_download_job(job_id: str, url: str, settings: dict, job_tracker: dict, output_template: str):
+def _run_download_job(
+    job_id: str, url: str, settings: dict, job_tracker: dict, output_template: str
+):
     """Run one queued download: move old copies aside, download, then discard or restore them."""
     stash_info: dict = {}
     try:
@@ -2221,9 +2229,7 @@ def _queue_worker_loop() -> None:
             job_id = _next_queued_job()
             if job_id is None:
                 # Drop ids whose job vanished (e.g. /api/clear-jobs) and let the thread end.
-                app.download_queue[:] = [
-                    j for j in app.download_queue if j in app.job_tracker
-                ]
+                app.download_queue[:] = [j for j in app.download_queue if j in app.job_tracker]
                 if app.queue_worker is threading.current_thread():
                     app.queue_worker = None
                 return
@@ -2236,7 +2242,10 @@ def _queue_worker_loop() -> None:
         try:
             if spec is not None:
                 _run_download_job(
-                    job_id, spec["url"], spec["settings"], app.job_tracker,
+                    job_id,
+                    spec["url"],
+                    spec["settings"],
+                    app.job_tracker,
                     spec["settings"]["output_template"],
                 )
         except Exception:
@@ -2658,7 +2667,11 @@ def run_download(job_id: str, url: str, settings: dict, job_tracker: dict):
             # the whole transcript stays in the job tracker for the UI.
             tail = " | ".join(job.get("log", "").splitlines()[-3:])
             log.warning(
-                "job %s: download failed (exit %s) - %s | %s", job_id, proc.returncode, url, tail[:300]
+                "job %s: download failed (exit %s) - %s | %s",
+                job_id,
+                proc.returncode,
+                url,
+                tail[:300],
             )
 
     except Exception as e:
@@ -2789,7 +2802,7 @@ def log_config() -> dict:
 
 
 def _convert_label(job: dict) -> str:
-    """"Video.mp4 -> Video.mp3" for a conversion job, for log lines."""
+    """ "Video.mp4 -> Video.mp3" for a conversion job, for log lines."""
     return f"{job.get('source_file', '?')} -> {job.get('output_file', '?')}"
 
 
@@ -3196,7 +3209,13 @@ def api_start_download():
     log.info("job %s: download queued - %s (%d ahead)", job_id, url, ahead)
 
     return jsonify(
-        {"job_id": job_id, "url": url, "scrubbed": url != raw_url, "ahead": ahead, "queued": ahead > 0}
+        {
+            "job_id": job_id,
+            "url": url,
+            "scrubbed": url != raw_url,
+            "ahead": ahead,
+            "queued": ahead > 0,
+        }
     )
 
 

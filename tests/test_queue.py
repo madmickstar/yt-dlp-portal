@@ -83,44 +83,82 @@ def wait_for(fn, timeout=8.0):
 
 # --- ordering and one-at-a-time ------------------------------------------------
 a, b, cc, d = add("A"), add("B"), add("C"), add("D")
-r.check("first job starts at once, the rest report how many are ahead",
-        (a["ahead"], b["ahead"], cc["ahead"], d["ahead"]) == (0, 1, 2, 3),
-        str((a["ahead"], b["ahead"], cc["ahead"], d["ahead"])))
+r.check(
+    "first job starts at once, the rest report how many are ahead",
+    (a["ahead"], b["ahead"], cc["ahead"], d["ahead"]) == (0, 1, 2, 3),
+    str((a["ahead"], b["ahead"], cc["ahead"], d["ahead"])),
+)
 wait_for(lambda: status(a) == "running")
 snap = c.get("/api/queue").get_json()
-r.check("snapshot: A is current, B C D wait in order",
-        snap["current"]["url"].endswith("/A") and [w["url"][-1] for w in snap["waiting"]] == ["B", "C", "D"]
-        and [w["position"] for w in snap["waiting"]] == [1, 2, 3], str(snap)[:200])
+r.check(
+    "snapshot: A is current, B C D wait in order",
+    snap["current"]["url"].endswith("/A")
+    and [w["url"][-1] for w in snap["waiting"]] == ["B", "C", "D"]
+    and [w["position"] for w in snap["waiting"]] == [1, 2, 3],
+    str(snap)[:200],
+)
 r.check("snapshot is busy while a job runs", snap["busy"] is True)
 
 # --- pause / resume / cancel while waiting -------------------------------------
-r.check("pause a waiting job", c.post(f"/api/queue/{b['job_id']}/pause").get_json()["status"] == "paused")
+r.check(
+    "pause a waiting job",
+    c.post(f"/api/queue/{b['job_id']}/pause").get_json()["status"] == "paused",
+)
 r.check("pausing twice is harmless", c.post(f"/api/queue/{b['job_id']}/pause").status_code == 200)
-r.check("the running job cannot be paused (409)", c.post(f"/api/queue/{a['job_id']}/pause").status_code == 409)
-r.check("resume on a non-paused job is a 409", c.post(f"/api/queue/{d['job_id']}/resume").status_code in (200, 409))
+r.check(
+    "the running job cannot be paused (409)",
+    c.post(f"/api/queue/{a['job_id']}/pause").status_code == 409,
+)
+r.check(
+    "resume on a non-paused job is a 409",
+    c.post(f"/api/queue/{d['job_id']}/resume").status_code in (200, 409),
+)
 cc_resp = c.post(f"/api/cancel/{cc['job_id']}")
-r.check("cancel a waiting job removes it from the queue",
-        cc_resp.status_code == 200 and status(cc) == "cancelled"
-        and all(w["job_id"] != cc["job_id"] for w in c.get("/api/queue").get_json()["waiting"]))
-r.check("unknown job -> 404 on pause/resume", c.post("/api/queue/nope/pause").status_code == 404
-        and c.post("/api/queue/nope/resume").status_code == 404)
+r.check(
+    "cancel a waiting job removes it from the queue",
+    cc_resp.status_code == 200
+    and status(cc) == "cancelled"
+    and all(w["job_id"] != cc["job_id"] for w in c.get("/api/queue").get_json()["waiting"]),
+)
+r.check(
+    "unknown job -> 404 on pause/resume",
+    c.post("/api/queue/nope/pause").status_code == 404
+    and c.post("/api/queue/nope/resume").status_code == 404,
+)
 
 # --- a paused job is skipped, not lost ----------------------------------------
 r.check("A completes", wait_for(lambda: status(a) == "completed"))
-r.check("D (not paused) runs next, B stays paused",
-        wait_for(lambda: status(d) in ("running", "completed")) and status(b) == "paused", f"{status(d)} {status(b)}")
+r.check(
+    "D (not paused) runs next, B stays paused",
+    wait_for(lambda: status(d) in ("running", "completed")) and status(b) == "paused",
+    f"{status(d)} {status(b)}",
+)
 r.check("C was never started", not (work / "C.start").exists())
 
 # --- cancel the running download -----------------------------------------------
 wait_for(lambda: status(d) == "running" and (work / "D.start").exists())  # process really started
 stop = c.post(f"/api/cancel/{d['job_id']}")
-r.check("cancel the running download", stop.status_code == 200 and stop.get_json()["status"] == "cancelled", str(stop.get_json())[:120])
-r.check("its process is gone and the queue is free",
-        wait_for(lambda: app.app.active_download is None and not app.app.job_processes.get(d["job_id"])))
+r.check(
+    "cancel the running download",
+    stop.status_code == 200 and stop.get_json()["status"] == "cancelled",
+    str(stop.get_json())[:120],
+)
+r.check(
+    "its process is gone and the queue is free",
+    wait_for(
+        lambda: app.app.active_download is None and not app.app.job_processes.get(d["job_id"])
+    ),
+)
 d_stopped_at = time.time()  # a cancelled job writes no .end marker; this stands in for it
-r.check("the worker goes idle while only a paused job remains", wait_for(lambda: app.app.queue_worker is None))
-r.check("cancelling a finished job reports it, changes nothing",
-        "already finished" in c.post(f"/api/cancel/{a['job_id']}").get_json().get("error", "") and status(a) == "completed")
+r.check(
+    "the worker goes idle while only a paused job remains",
+    wait_for(lambda: app.app.queue_worker is None),
+)
+r.check(
+    "cancelling a finished job reports it, changes nothing",
+    "already finished" in c.post(f"/api/cancel/{a['job_id']}").get_json().get("error", "")
+    and status(a) == "completed",
+)
 
 # --- resume restarts an idle worker --------------------------------------------
 c.post(f"/api/queue/{b['job_id']}/resume")
@@ -131,10 +169,18 @@ spans = []
 for name in "ADB":
     s, e = work / f"{name}.start", work / f"{name}.end"
     if s.exists():
-        spans.append((float(s.read_text()), float(e.read_text()) if e.exists() else d_stopped_at, name))
+        spans.append(
+            (float(s.read_text()), float(e.read_text()) if e.exists() else d_stopped_at, name)
+        )
 spans.sort()
-r.check("jobs never overlapped", all(spans[i][1] <= spans[i + 1][0] for i in range(len(spans) - 1)), str(spans))
-r.check("run order was A, D, B", [s[2] for s in spans] == ["A", "D", "B"], str([s[2] for s in spans]))
+r.check(
+    "jobs never overlapped",
+    all(spans[i][1] <= spans[i + 1][0] for i in range(len(spans) - 1)),
+    str(spans),
+)
+r.check(
+    "run order was A, D, B", [s[2] for s in spans] == ["A", "D", "B"], str([s[2] for s in spans])
+)
 
 # --- cancel keeps the existing copy (re-download safety) ------------------------
 (DL / "Keep_Me.mp4").write_text("ORIGINAL")
@@ -143,19 +189,30 @@ wait_for(lambda: status(k) == "running")
 time.sleep(0.4)  # let the worker stash the original and start the (fake) download
 (DL / "Keep_Me.mp4.part").write_text("partial")  # what yt-dlp would have left
 c.post(f"/api/cancel/{k['job_id']}")
-r.check("cancelled re-download restores the original and drops the partial",
-        wait_for(lambda: app.app.active_download is None)
-        and (DL / "Keep_Me.mp4").exists() and (DL / "Keep_Me.mp4").read_text() == "ORIGINAL"
-        and not (DL / "Keep_Me.mp4.part").exists()
-        and not any(p.name.startswith(".redownload") for p in DL.iterdir()),
-        str(sorted(p.name for p in DL.iterdir())))
-r.check("the job explains the original was kept", "kept" in app.app.job_tracker[k["job_id"]].get("message", ""))
+r.check(
+    "cancelled re-download restores the original and drops the partial",
+    wait_for(lambda: app.app.active_download is None)
+    and (DL / "Keep_Me.mp4").exists()
+    and (DL / "Keep_Me.mp4").read_text() == "ORIGINAL"
+    and not (DL / "Keep_Me.mp4.part").exists()
+    and not any(p.name.startswith(".redownload") for p in DL.iterdir()),
+    str(sorted(p.name for p in DL.iterdir())),
+)
+r.check(
+    "the job explains the original was kept",
+    "kept" in app.app.job_tracker[k["job_id"]].get("message", ""),
+)
 
 # --- housekeeping ---------------------------------------------------------------
 c.post("/api/clear-jobs")
-r.check("clear-jobs drops finished jobs only",
-        all(j.get("status") in app.JOB_ACTIVE_STATES for j in app.app.job_tracker.values()))
-r.check("bad input never 500s", c.post("/api/download").status_code == 400
-        and c.post("/api/download", json={"url": "--exec=x"}).status_code == 400)
+r.check(
+    "clear-jobs drops finished jobs only",
+    all(j.get("status") in app.JOB_ACTIVE_STATES for j in app.app.job_tracker.values()),
+)
+r.check(
+    "bad input never 500s",
+    c.post("/api/download").status_code == 400
+    and c.post("/api/download", json={"url": "--exec=x"}).status_code == 400,
+)
 
 raise SystemExit(r.summary())
