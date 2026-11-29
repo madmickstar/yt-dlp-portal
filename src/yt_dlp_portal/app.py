@@ -2312,7 +2312,9 @@ def _cancel_download(job_id: str, job: dict) -> str:
     for proc in list((app.job_processes.get(job_id) or {}).values()):
         _terminate_process(proc)
     job["status"] = "cancelled"
-    job["message"] = "Download cancelled"
+    # The worker reacts to the killed child on its own thread and may already have added
+    # "your existing file(s) were kept"; do not overwrite what it wrote.
+    job["message"] = job.get("message") or "Download cancelled"
     return "cancelled"
 
 
