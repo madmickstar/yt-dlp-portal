@@ -497,6 +497,12 @@ try:
         "deleted" in (job_after.get("message") or ""),
         str(job_after.get("message"))[:90],
     )
+    # The worker thread drops its handle just after the process dies, which can land a moment
+    # after Stop has already answered; poll briefly instead of racing it.
+    for _ in range(100):
+        if stop_job not in app.app.job_processes:
+            break
+        time.sleep(0.05)
     r.check(
         "no live process handle left behind",
         stop_job not in app.app.job_processes,
