@@ -301,11 +301,11 @@ r.check(
     str(app.get_log_dir({"log_dir": "mylogs"})) == str(root_before / "mylogs"),
     str(app.get_log_dir({"log_dir": "mylogs"})),
 )
+_abs_log_dir = str(scratch_dir() / "elsewhere")  # absolute on whichever OS this runs on
 r.check(
     "absolute LOG_DIR is used as given",
-    str(app.get_log_dir({"log_dir": "/somewhere/else"})) == "/somewhere/else"
-    or str(app.get_log_dir({"log_dir": "C:/elsewhere"})) == "C:/elsewhere",
-    str(app.get_log_dir({"log_dir": "/somewhere/else"})),
+    str(app.get_log_dir({"log_dir": _abs_log_dir})) == _abs_log_dir,
+    str(app.get_log_dir({"log_dir": _abs_log_dir})),
 )
 r.check(
     "~ is expanded",
@@ -683,7 +683,7 @@ r.check(
 )
 r.check(
     "relative LOG_DIR flows through to the resolved directory",
-    str(app.get_log_dir(back)).endswith("various/logs"),
+    Path(app.get_log_dir(back)).parts[-2:] == ("various", "logs"),
     str(app.get_log_dir(back)),
 )
 c.post("/api/settings", json={"log_level": "info"})

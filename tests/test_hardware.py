@@ -21,12 +21,31 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 from _common import FOREIGN_CWD, ROOT, Results, load_app, scratch_dir, seed_env, unlink_retry
 
 os.chdir(FOREIGN_CWD)
+
+
+class _ThreadingShim:
+    """``app.threading`` with only Thread swapped out.
+
+    Patching threading.Thread on the real module also breaks subprocess.run() on Windows,
+    which starts reader threads of its own to collect output; the app runs `node --version`
+    that way while building the About page. Swapping the app's reference keeps the stand-in
+    away from the standard library.
+    """
+
+    def __init__(self, thread_cls):
+        self.Thread = thread_cls
+
+    def __getattr__(self, name):
+        return getattr(threading, name)
+
+
 app = load_app()
 r = Results()
 
@@ -1098,7 +1117,7 @@ r.check(
 
 # --- a conversion must never be what launches a round of test encodes ------------
 restore_cache({"key": None, "status": "idle", "data": None, "error": None, "checked_at": None})
-_thread_start2 = app.threading.Thread
+_thread_start2 = app.threading
 _started = []
 
 
@@ -1110,11 +1129,11 @@ class _CountingThread:
         pass
 
 
-app.threading.Thread = _CountingThread
+app.threading = _ThreadingShim(_CountingThread)
 try:
     cold = app.hardware_report(dict(settings_stub, hw_accel_enabled=True), start=False)
 finally:
-    app.threading.Thread = _thread_start2
+    app.threading = _thread_start2
 r.check(
     "reading detection without permission reports idle, not probing",
     cold["status"] == "idle" and cold["available"] == [],
@@ -1319,7 +1338,7 @@ app.detect_hardware_encoders = _detect_backup
 # Nothing is planned while the first probe is still running — the job uses the
 # CPU rather than waiting on detection.
 restore_cache({"key": None, "status": "probing", "data": None, "error": None, "checked_at": None})
-_thread_start = app.threading.Thread
+_thread_start = app.threading
 
 
 class _NoThread:
@@ -1330,7 +1349,7 @@ class _NoThread:
         pass
 
 
-app.threading.Thread = _NoThread
+app.threading = _ThreadingShim(_NoThread)
 try:
     mid = app.hardware_report(dict(settings_stub, hw_accel_enabled=True), refresh=False)
     r.check(
@@ -1343,7 +1362,7 @@ try:
         app.hw_video_encode_plan(dict(settings_stub, hw_accel_enabled=True)) is None,
     )
 finally:
-    app.threading.Thread = _thread_start
+    app.threading = _thread_start
     restore_cache(_cache_backup)
 
 # ═════════════════════ HTTP surface of the detector ══════════════════════════
@@ -1415,8 +1434,8 @@ try:
         def start(self):
             pass
 
-    _threads2 = app.threading.Thread
-    app.threading.Thread = _NoThread2
+    _threads2 = app.threading
+    app.threading = _ThreadingShim(_NoThread2)
     try:
         quiet = c.get("/api/hardware?probe=0").get_json()
         after_quiet = len(started2)
@@ -1424,7 +1443,7 @@ try:
         after_about = len(started2)
         loud = c.get("/api/hardware").get_json()
     finally:
-        app.threading.Thread = _threads2
+        app.threading = _threads2
     r.check(
         "?probe=0 reports idle without starting anything",
         quiet["status"] == "idle" and after_quiet == 0,
@@ -1504,15 +1523,15 @@ class _CountingThread3:
         pass
 
 
-_threads3 = app.threading.Thread
-app.threading.Thread = _CountingThread3
+_threads3 = app.threading
+app.threading = _ThreadingShim(_CountingThread3)
 try:
     _report_settings = dict(settings_stub, hw_accel_enabled=True)
     first = app.hardware_report(_report_settings)
     again = app.hardware_report(_report_settings, refresh=True)
     once_more = app.hardware_report(_report_settings, refresh=True)
 finally:
-    app.threading.Thread = _threads3
+    app.threading = _threads3
     restore_cache({"key": None, "status": "idle", "data": None, "error": None, "checked_at": None})
 r.check(
     "refreshes while a probe is running start no further detection runs",
