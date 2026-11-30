@@ -3460,7 +3460,10 @@ def _terminate_process(proc: subprocess.Popen) -> None:
     """
     try:
         if proc.poll() is None:
-            proc.terminate()
+            if os.name == "nt":
+                _kill_process_tree(proc)
+            else:
+                proc.terminate()
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
@@ -3469,6 +3472,29 @@ def _terminate_process(proc: subprocess.Popen) -> None:
     except (OSError, subprocess.SubprocessError):
         # Already gone, or refused to be waited on - either way it is not running.
         pass
+
+
+def _kill_process_tree(proc: subprocess.Popen) -> None:
+    """Stop a process and everything it started (Windows).
+
+    terminate() on Windows ends only that one process. When the configured binary is a
+    launcher - a .cmd/.bat wrapper, a Scoop or Chocolatey shim, or the yt-dlp.exe that pip
+    installs, which starts python.exe as a child - the real work keeps running and keeps
+    the output pipe open, so a Stop would leave the encode going. taskkill /T takes the
+    whole tree; if it cannot run, fall back to ending just the process we hold.
+    """
+    try:
+        subprocess.run(
+            ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if proc.poll() is None:
+        proc.terminate()
 
 
 def _discard_unfinished_output(job_id: str, job: dict) -> list[str]:
