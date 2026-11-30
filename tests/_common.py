@@ -18,6 +18,15 @@ SRC = ROOT / "src"
 
 IS_WINDOWS = os.name == "nt"
 
+# Windows pipes and consoles default to a legacy code page (cp1252), which cannot print every
+# character a check name or detail may contain (an arrow, for one). A failed print must never
+# take a whole suite down, so unencodable characters are replaced instead of raising.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 # A directory that is definitely NOT the project root: proves nothing in the app
 # depends on being started from the project folder.
 FOREIGN_CWD = pathlib.Path(tempfile.gettempdir())
