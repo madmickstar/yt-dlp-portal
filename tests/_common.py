@@ -64,6 +64,26 @@ class Results:
         return 1 if failed else 0
 
 
+def unlink_retry(path, seconds: float = 5.0):
+    """Delete a file, retrying briefly while another process still has it open.
+
+    Windows refuses to delete a file that a running process holds open (WinError 32),
+    where POSIX just unlinks it. Test cleanup should not fail because an encoder that
+    was already told to stop has not quite exited yet.
+    """
+    import time
+
+    end = time.time() + seconds
+    while True:
+        try:
+            pathlib.Path(path).unlink(missing_ok=True)
+            return
+        except PermissionError:
+            if time.time() >= end:
+                raise
+            time.sleep(0.1)
+
+
 def posix_only(r: Results, name: str):
     """Return True when the check should run; otherwise record a skip."""
     if IS_WINDOWS:

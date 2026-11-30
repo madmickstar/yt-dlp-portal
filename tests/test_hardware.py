@@ -24,7 +24,7 @@ import sys
 import time
 from pathlib import Path
 
-from _common import FOREIGN_CWD, ROOT, Results, load_app, scratch_dir, seed_env
+from _common import FOREIGN_CWD, ROOT, Results, load_app, scratch_dir, seed_env, unlink_retry
 
 os.chdir(FOREIGN_CWD)
 app = load_app()
@@ -1021,7 +1021,7 @@ r.check(
 )
 
 # --- a refusal that IS about arguments gets retried through the whole ladder ----
-legacy_log.unlink(missing_ok=True)
+unlink_retry(legacy_log)
 ladder_stub = make_stub("option_errors")
 ladder_report = app.detect_hardware_encoders(dict(settings_stub, ffmpeg_path=ladder_stub))
 r.check(
@@ -1928,9 +1928,9 @@ try:
     inject(["h264_nvenc"], status="ready")
 finally:
     app.subprocess.Popen = _popen_backup
-    source.unlink(missing_ok=True)
+    unlink_retry(source)
     for leftover in dl.glob("GpuCheck*"):
-        leftover.unlink(missing_ok=True)
+        unlink_retry(leftover)
 
 # ═════════════════════════ real detection on this machine ════════════════════
 live = dict(app.get_settings())

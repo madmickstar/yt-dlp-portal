@@ -17,7 +17,16 @@ import sys
 import time
 from pathlib import Path
 
-from _common import FOREIGN_CWD, ROOT, Results, load_app, posix_only, scratch_dir, seed_env
+from _common import (
+    FOREIGN_CWD,
+    ROOT,
+    Results,
+    load_app,
+    posix_only,
+    scratch_dir,
+    seed_env,
+    unlink_retry,
+)
 
 os.chdir(FOREIGN_CWD)
 app = load_app()
@@ -628,7 +637,7 @@ finally:
     app.subprocess.Popen = _popen_backup
     app.set_env_value(scratch_env, "HW_ACCEL_ENABLED", False)
     for leftover in dl.glob("Logged*"):
-        leftover.unlink(missing_ok=True)
+        unlink_retry(leftover)
     restore = dict(app._HW_CACHE)
     app._HW_CACHE.clear()
     app._HW_CACHE.update(

@@ -197,7 +197,8 @@ if node_on_path:
         )
         r.check(
             f"scenario: {label} executed without a directory component",
-            os.path.isabs(info["resolved"]) and Path(info["resolved"]).name in ("node", "nodejs"),
+            os.path.isabs(info["resolved"])
+            and Path(info["resolved"]).stem.lower() in ("node", "nodejs"),
             info["resolved"],
         )
         args = app.js_runtime_args(settings)

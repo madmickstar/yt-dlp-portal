@@ -13,7 +13,16 @@ import sys
 import time
 from pathlib import Path
 
-from _common import FOREIGN_CWD, ROOT, Results, load_app, scratch_dir, seed_env, shipped_env
+from _common import (
+    FOREIGN_CWD,
+    ROOT,
+    Results,
+    load_app,
+    scratch_dir,
+    seed_env,
+    shipped_env,
+    unlink_retry,
+)
 
 os.chdir(FOREIGN_CWD)
 app = load_app()
@@ -405,13 +414,21 @@ else:
         str(resp4),
     )
 
+    # The last two conversions are still reading SoundTest.mp3 at this point. Windows will
+    # not delete a file another process has open, so let them finish before cleaning up.
+    deadline = time.time() + 90
+    for pending in (resp3, resp4):
+        while pending.get("job_id") and time.time() < deadline:
+            state = c.get(f"/api/job/{pending['job_id']}").get_json() or {}
+            if state.get("status") in ("completed", "failed", "cancelled"):
+                break
+            time.sleep(0.5)
+
     for name in ("SoundTest.mp3", "SoundTest_128kbps.mp3", "SoundTest.flac", "SoundTest.wav"):
-        p = dl / name
-        if p.exists():
-            p.unlink()
+        unlink_retry(dl / name)
     leftovers = [p for p in dl.iterdir() if p.name.startswith("SoundTest")]
     for p in leftovers:
-        p.unlink(missing_ok=True)
+        unlink_retry(p)
 
 # ═══════════════════ stopping a conversion (Stop button) ═══════════════
 # The reported bug: the conversion card's × removed the UI while ffmpeg kept encoding,

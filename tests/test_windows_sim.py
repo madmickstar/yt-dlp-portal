@@ -88,8 +88,13 @@ try:
         p,
     )
     p2 = app._ffprobe_path("ffmpeg.exe")
+    # A bare name has no folder to take a sibling from, so the answer comes from PATH or is
+    # the bare name itself. A real ffprobe on PATH may live on C:, so only rule out the
+    # fake sibling above leaking in.
     r.check(
-        "bare ffmpeg.exe name handled", "ffprobe" in str(p2) and not str(p2).startswith("C:"), p2
+        "bare ffmpeg.exe name handled",
+        "ffprobe" in str(p2).lower() and str(p2) != r"C:\tools\ffmpeg-master\bin\ffprobe.exe",
+        p2,
     )
 
     # --- executable filtering is extension-based on Windows ------------------
