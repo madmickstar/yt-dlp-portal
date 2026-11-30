@@ -60,16 +60,29 @@ jobs:
         run: pip install -e . yt-dlp
       - name: Offline test suites
         shell: bash
+        env:
+          PYTHONUNBUFFERED: "1"
         run: |
           # test_redownload and test_update_binary need network access and are left out.
-          # Every suite runs even if an earlier one fails, so one run shows all the problems.
+          # Every suite runs even if an earlier one fails, and the failures are repeated in
+          # one summary at the end, because the full output is long and interleaved.
+          set -o pipefail
+          mkdir -p testlogs
           failed=""
           for t in crossplatform windows_sim node_detect hardware logging queue logs_page features; do
             echo "::group::test_$t"
-            python tests/test_$t.py || failed="$failed test_$t"
+            python tests/test_$t.py 2>&1 | tee "testlogs/test_$t.log" || failed="$failed $t"
             echo "::endgroup::"
           done
           if [ -n "$failed" ]; then
+            echo
+            echo "=============== FAILURE SUMMARY ==============="
+            for t in $failed; do
+              echo "--- test_$t"
+              grep -E '^FAIL ' "testlogs/test_$t.log" || true
+              grep -n -A14 '^Traceback' "testlogs/test_$t.log" | head -40 || true
+              tail -n 5 "testlogs/test_$t.log"
+            done
             echo "::error::Failed suites:$failed"
             exit 1
           fi
